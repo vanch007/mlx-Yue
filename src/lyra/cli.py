@@ -23,6 +23,7 @@ def _pipeline(args, generation_config=None):
         local_files_only=args.offline, memory_budget_gib=args.memory_budget_gib,
         vae_core_frames=args.vae_core_frames, progress=not args.quiet,
         generation_config=generation_config, require_ac=args.require_ac,
+        ar_execution="compiled" if getattr(args, "compiled_decode", False) else "eager",
     )
     if getattr(args, "lora", None):
         pipe.load_lora(args.lora, scale=getattr(args, "lora_scale", 1.0))
@@ -150,6 +151,8 @@ def parser():
         command.add_argument("--quiet", action="store_true")
         command.add_argument("--memory-budget-gib", type=float, default=DEFAULT_MEMORY_BUDGET_GIB)
         command.add_argument("--vae-core-frames", type=int, default=256)
+        command.add_argument("--compiled-decode", action="store_true",
+                             help="Compiled per-layer AR decode with batched token reads (bit-identical, faster)")
         command.add_argument("--require-ac", action="store_true")
         command.add_argument("--resume", action="store_true", help="Verify and reuse a completed song")
         command.add_argument("--lora", type=Path, help="Path to custom safetensors LoRA adapter file")

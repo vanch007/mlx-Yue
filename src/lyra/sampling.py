@@ -55,13 +55,14 @@ def native_to_local(token: int, phase: str) -> int | None:
     return None
 
 
-def window_penalty(logits: mx.array, recent_ids: Sequence[int], penalty: float) -> mx.array:
+def window_penalty(logits: mx.array, recent_ids, penalty: float) -> mx.array:
     """Apply YuE2's frequency-powered repetition penalty to local row IDs.
 
     Repeated IDs are accumulated rather than updated once. This is the material
-    distinction from MLX-LM's ordinary repetition processor.
+    distinction from MLX-LM's ordinary repetition processor. ``recent_ids`` is
+    a Python sequence or an int32 array on the device.
     """
-    if penalty == 1.0 or not recent_ids:
+    if penalty == 1.0 or len(recent_ids) == 0:
         return logits
     ids = mx.array(recent_ids, dtype=mx.int32)
     frequency = mx.zeros((logits.shape[-1],), dtype=logits.dtype)
@@ -90,6 +91,29 @@ def distribution(
     BF16 throughout. Top-k masks by the kth *value* so ties survive, and nucleus
     filtering uses the upstream shifted cumulative test.
     """
+    recent_native = history[-sampling.penalty_window :]
+    recent_local = [
+        local
+        for token in recent_native
+        if (local := native_to_local(int(token), phase)) is not None
+    ]
+    return filtered_distribution(logits, sampling, recent_local, step, phase, legacy_off)
+
+
+def filtered_distribution(
+    logits: mx.array,
+    sampling,
+    recent_ids,
+    step: int,
+    phase: str,
+    legacy_off: bool = False,
+) -> mx.array:
+    """``distribution`` after the history has become local row ids.
+
+    ``recent_ids`` is a Python sequence or an int32 array on the device, which
+    is what the compiled decode keeps so it can build several tokens without a
+    round trip. Same filters, same arithmetic.
+    """
     expected = _phase_size(phase)
     if logits.shape[-1] != expected:
         raise ValueError(
@@ -101,13 +125,7 @@ def distribution(
         positions = mx.arange(expected)
         scores = mx.where(positions == end, mx.array(-float("inf"), scores.dtype), scores)
 
-    recent_native = history[-sampling.penalty_window :]
-    recent_local = [
-        local
-        for token in recent_native
-        if (local := native_to_local(int(token), phase)) is not None
-    ]
-    scores = window_penalty(scores, recent_local, sampling.repetition_penalty)
+    scores = window_penalty(scores, recent_ids, sampling.repetition_penalty)
 
     if sampling.temperature == 0:
         return scores
@@ -185,6 +203,7 @@ __all__ = [
     "SEMANTIC_SIZE",
     "RequestRNG",
     "distribution",
+    "filtered_distribution",
     "end_index",
     "guided_logits",
     "local_to_native",

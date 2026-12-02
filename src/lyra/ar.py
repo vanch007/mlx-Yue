@@ -17,6 +17,8 @@ import re
 from operator import index
 from pathlib import Path
 import time
+
+from mlx.utils import tree_flatten
 from types import MappingProxyType
 
 import mlx.core as mx
@@ -34,7 +36,14 @@ from yue2.protocol import (
     VOCAB_SIZE,
 )
 
-from .sampling import RequestRNG, distribution, end_index, guided_logits, local_to_native
+from .sampling import (
+    RequestRNG,
+    distribution,
+    end_index,
+    filtered_distribution,
+    guided_logits,
+    local_to_native,
+)
 
 PREFILL_CHUNK_SIZE = 1024
 _PRECISION_FILES = {
@@ -633,6 +642,118 @@ def _close_caches(caches: list[StaticKVCache] | None) -> None:
             cache.close()
 
 
+# --------------------------------------------------------------------------
+# Compiled decode
+#
+# The eager loop above launches about 1,300 kernels per token per branch from
+# Python: ~2.9 ms of CPU per branch against ~3-5 ms of GPU work, serialised by
+# the per-token ``.item()``, so the GPU idles through roughly half of every
+# token. The compiled decode launches each layer as two graphs and resolves
+# the sampled ids ``pipeline`` tokens at a time, so the CPU encodes token t+1
+# while the GPU runs token t. The sampler's only change is reading its
+# repetition window from the device. The ops are the eager loop's ops in its
+# order; MLX compiles a reduction and a fused multiply-subtract with other
+# rounding, so hidden states differ by a few BF16 ulps and a token only
+# changes at a near tie (see ``_compiled_layer_graphs``). MLX compile cannot
+# write its inputs, so the cache updates and the attention call stay eager.
+
+DECODE_MODES = ("eager", "compiled")
+
+
+def _model_signature(model) -> tuple:
+    """What the compiled graphs capture.
+
+    Weights are immutable, so folding a LoRA in or out replaces arrays; an
+    adapter applied by class swap changes a module's type; Phosphene-style
+    adapters attach their deltas outside the parameter tree. Any of the three
+    must rebuild the graphs.
+    """
+    parameters = tuple(id(array) for _, array in tree_flatten(model.parameters()))
+    modules = tuple(
+        (type(module), tuple(sorted((key, id(value)) for key, value in getattr(module, "__dict__", {}).items()
+                                    if key not in ("_no_grad", "_training") and isinstance(value, (tuple, list)))))
+        for module in model.modules()
+    )
+    return parameters, modules
+
+
+def _compiled_layer_graphs(model: ARModel, signature):
+    """Two static-shape graphs per layer for one decode row, built on first use.
+
+    ``project`` is the input norm, the q/k/v projections, the q/k norms, RoPE
+    and the transposes; ``finish`` is the o_proj residual, the post-attention
+    norm and the MLP. Every op is the engine's op in the engine's order, but
+    MLX compiles two of them with different rounding: a reduction accumulates
+    in another order and a fused ``a*b - c*d`` contracts into an FMA. Hidden
+    states therefore differ from eager by a few BF16 ulps (teacher-forced on
+    real weights: 384 of 400 tokens, by at most 0.63 at 8-bit), and a sampled
+    token changes only at a near tie. The cache write and the attention call
+    stay eager: compile cannot write its inputs.
+    """
+    attr = "_compiled_layer_graphs"
+    cached = getattr(model, attr, None)
+    if cached is not None and cached[0] == signature:
+        return cached[1]
+    graphs = []
+    for layer in model.model.layers:
+        attn = layer.self_attn
+        inv_freq = attn.rope.inv_freq
+
+        def make(layer=layer, attn=attn, inv_freq=inv_freq):
+            def rope(x, positions):
+                # SourceRoPE for one query whose position arrives as an array
+                half = x.shape[-1] // 2
+                angles = positions[:, None] * inv_freq[None, :]
+                cosine = mx.cos(angles).astype(x.dtype)[:, None, None, :]
+                sine = mx.sin(angles).astype(x.dtype)[:, None, None, :]
+                first, second = x[..., :half], x[..., half:]
+                first_cos = (first * cosine).astype(x.dtype)
+                second_sin = (second * sine).astype(x.dtype)
+                second_cos = (second * cosine).astype(x.dtype)
+                first_sin = (first * sine).astype(x.dtype)
+                rotated_first = (first_cos - second_sin).astype(x.dtype)
+                rotated_second = (second_cos + first_sin).astype(x.dtype)
+                return mx.concatenate([rotated_first, rotated_second], axis=-1)
+
+            def project(x, positions):
+                h = layer.input_layernorm(x)
+                query = attn.q_norm(attn.q_proj(h).reshape(1, 1, attn.n_heads, -1)).transpose(0, 2, 1, 3)
+                key = attn.k_norm(attn.k_proj(h).reshape(1, 1, attn.n_kv_heads, -1)).transpose(0, 2, 1, 3)
+                value = attn.v_proj(h).reshape(1, 1, attn.n_kv_heads, -1).transpose(0, 2, 1, 3)
+                return rope(query, positions), rope(key, positions), value
+
+            def finish(x, output):
+                x = x + attn.o_proj(output.transpose(0, 2, 1, 3).reshape(1, 1, -1))
+                return x + layer.mlp(layer.post_attention_layernorm(x))
+
+            return {"project": mx.compile(project), "finish": mx.compile(finish)}
+
+        graphs.append(make())
+    object.__setattr__(model, attr, (signature, graphs))
+    return graphs
+
+
+def _decode_step(model: ARModel, graphs, token: mx.array, cache) -> mx.array:
+    """One token through one branch: ``model.model(token, cache=cache)`` with
+    the layer graphs; the cache write and the attention call stay eager."""
+    attn_scale = model.model.layers[0].self_attn.scale
+    positions = mx.array([cache[0].offset], dtype=mx.float32)
+    x = model.model.embed_tokens(token)
+    for graph, layer_cache in zip(graphs, cache):
+        query, key, value = graph["project"](x, positions)
+        key_all, value_all = layer_cache.update_and_fetch(key, value)
+        output = _source_sdpa(query, key_all, value_all, scale=attn_scale, mask=None)
+        x = graph["finish"](x, output)
+    return model.model.norm(x)
+
+
+def _native_from_local(local: mx.array, phase: str) -> mx.array:
+    """``local_to_native`` for a device array of local ids."""
+    if phase == "abc":
+        return mx.where(local < EOD, local, mx.array(ABC_END, dtype=local.dtype))
+    return local + MUSIC_END
+
+
 def generate_tokens(
     model: ARModel,
     prefix: Sequence[int],
@@ -644,6 +765,9 @@ def generate_tokens(
     legacy_off: bool = False,
     cancelled=None,
     on_token=None,
+    *,
+    decode: str = "eager",
+    pipeline: int = 8,
 ) -> tuple[list[int], dict, bool]:
     """Generate native content IDs with bounded caches and local MLX sampling.
 
@@ -652,7 +776,17 @@ def generate_tokens(
     RNG. Sampling remains on device. Observing EOS and invoking ``on_token``
     necessarily resolve one scalar per token; there are no additional decode-
     loop synchronizations.
+
+    ``decode="compiled"`` runs the same ops as compiled per-layer graphs and
+    resolves the sampled ids ``pipeline`` tokens at a time (see the section
+    above); tokens match the eager loop except at near ties. EOS is then
+    observed up to ``pipeline - 1`` tokens late and the extra tokens are
+    discarded.
     """
+    if decode not in DECODE_MODES:
+        raise ValueError(f"decode must be one of {', '.join(DECODE_MODES)}")
+    if type(pipeline) is not int or pipeline < 1:
+        raise ValueError("pipeline must be a positive integer")
     if phase not in {"abc", "semantic"}:
         raise ValueError("phase must be 'abc' or 'semantic'")
     prefix = _native_tokens(prefix, model.args.vocab_size)
@@ -701,33 +835,40 @@ def generate_tokens(
         first = None
         eos = False
         end = end_index(phase)
-        for step in range(sampling.max_tokens):
-            if cancelled is not None and cancelled():
-                raise InterruptedError(f"Cancelled during {phase}")
-            logits = guided_logits(conditional, unconditional, cfg_scale)
-            scores = distribution(logits, sampling, history, step, phase, legacy_off)
-            if sampling.temperature == 0:
-                next_local = mx.argmax(scores, axis=-1)
-            else:
-                next_local = rng.categorical(scores)
-            local_token = int(next_local.item())
-            token = local_to_native(local_token, phase)
-            if first is None:
-                first = time.perf_counter() - started
-            if on_token is not None:
-                on_token(phase, token)
-            if local_token == end:
-                eos = True
-                break
-            history.append(token)
+        if decode == "compiled":
+            history, eos, first = _compiled_decode(
+                model, conditional, unconditional, positive_cache, negative_cache,
+                sampling, rng, phase, cfg_scale, legacy_off, cancelled, on_token,
+                pipeline, end, started,
+            )
+        else:
+            for step in range(sampling.max_tokens):
+                if cancelled is not None and cancelled():
+                    raise InterruptedError(f"Cancelled during {phase}")
+                logits = guided_logits(conditional, unconditional, cfg_scale)
+                scores = distribution(logits, sampling, history, step, phase, legacy_off)
+                if sampling.temperature == 0:
+                    next_local = mx.argmax(scores, axis=-1)
+                else:
+                    next_local = rng.categorical(scores)
+                local_token = int(next_local.item())
+                token = local_to_native(local_token, phase)
+                if first is None:
+                    first = time.perf_counter() - started
+                if on_token is not None:
+                    on_token(phase, token)
+                if local_token == end:
+                    eos = True
+                    break
+                history.append(token)
 
-            if step + 1 < sampling.max_tokens:
-                input_id = mx.array([[token]], dtype=mx.int32)
-                hidden = model.model(input_id, cache=positive_cache)
-                conditional = project_logits(model, hidden[:, -1, :], phase)
-                if negative_cache is not None:
-                    negative_hidden = model.model(input_id, cache=negative_cache)
-                    unconditional = project_logits(model, negative_hidden[:, -1, :], phase)
+                if step + 1 < sampling.max_tokens:
+                    input_id = mx.array([[token]], dtype=mx.int32)
+                    hidden = model.model(input_id, cache=positive_cache)
+                    conditional = project_logits(model, hidden[:, -1, :], phase)
+                    if negative_cache is not None:
+                        negative_hidden = model.model(input_id, cache=negative_cache)
+                        unconditional = project_logits(model, negative_hidden[:, -1, :], phase)
 
         mx.synchronize()
         seconds = time.perf_counter() - started
@@ -741,7 +882,7 @@ def generate_tokens(
             "output_tps": count / seconds,
             "prefix_tokens": len(prefix),
             "cfg_branches": 1 if cfg_scale == 1.0 else 2,
-            "execution": "eager",
+            "execution": decode,
             "attention": "sdpa",
             "backend": "mlx",
         }
@@ -749,6 +890,60 @@ def generate_tokens(
     finally:
         _close_caches(positive_cache)
         _close_caches(negative_cache)
+
+
+def _compiled_decode(
+    model, conditional, unconditional, positive_cache, negative_cache,
+    sampling, rng, phase, cfg_scale, legacy_off, cancelled, on_token,
+    stride, end, started,
+):
+    """The decode loop with ``_decode_step`` and batched CPU round trips.
+
+    The repetition window lives on the device as local ids, which is exactly
+    what ``window_penalty`` counts; the eager loop's history is rebuilt here
+    at every flush. ``stride`` tokens are built before the ids are read, so
+    EOS inside a batch discards the tokens after it.
+    """
+    graphs = _compiled_layer_graphs(model, _model_signature(model))
+    stride = max(1, min(stride, sampling.max_tokens))
+    history: list[int] = []
+    first = None
+    recent = mx.zeros((sampling.max_tokens,), dtype=mx.int32)
+    token_input = None
+    pending = []
+    for step in range(sampling.max_tokens):
+        if step:
+            hidden = _decode_step(model, graphs, token_input, positive_cache)
+            conditional = project_logits(model, hidden[:, -1, :], phase)
+            if negative_cache is not None:
+                negative_hidden = _decode_step(model, graphs, token_input, negative_cache)
+                unconditional = project_logits(model, negative_hidden[:, -1, :], phase)
+        logits = guided_logits(conditional, unconditional, cfg_scale)
+        window = recent[max(0, step - sampling.penalty_window):step] if step else recent[0:0]
+        scores = filtered_distribution(logits, sampling, window, step, phase, legacy_off)
+        if sampling.temperature == 0:
+            next_local = mx.argmax(scores, axis=-1)
+        else:
+            next_local = rng.categorical(scores)
+        pending.append(next_local)
+        recent[step:step + 1] = next_local
+        token_input = _native_from_local(next_local, phase).astype(mx.int32)[None, :]
+        if (step + 1) % stride == 0 or step + 1 == sampling.max_tokens:
+            values = [int(value) for value in mx.concatenate(pending).tolist()]
+            pending.clear()
+            mx.eval(recent)
+            for local_token in values:
+                if first is None:
+                    first = time.perf_counter() - started
+                token = local_to_native(local_token, phase)
+                if on_token is not None:
+                    on_token(phase, token)
+                if local_token == end:
+                    return history, True, first
+                history.append(token)
+            if cancelled is not None and cancelled():
+                raise InterruptedError(f"Cancelled during {phase}")
+    return history, False, first
 
 
 __all__ = [

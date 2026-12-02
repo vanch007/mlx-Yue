@@ -211,6 +211,26 @@ mlx-yue cover examples/full-song.json --audio input_song.wav \
   --output outputs/cover
 ```
 
+### E. Faster semantic decode (opt-in)
+
+Add `--compiled-decode` to `generate`, `render-plan`, `batch` or `cover`, or
+pass `ar_execution="compiled"` to `YuE2Pipeline`. The semantic stage then runs
+each layer as two `mx.compile` graphs, shares nothing between the CFG branches
+but reads the sampled ids eight tokens at a time, so the CPU encodes the next
+token while the GPU runs the current one. The eager loop builds ~1,300 kernels
+per token per branch from Python and blocks on every id; on an M4 Max (8-bit,
+two CFG branches) that is 12.4 ms per token against 8.3-9.3 compiled, and
+score planning with one branch goes from 8.9 to 7.1 ms. Same ops in the same
+order; the timing block reports `execution: compiled`.
+
+Tokens are **not** guaranteed identical to the eager loop: MLX compiles a
+reduction and a fused multiply-subtract with other rounding, so hidden states
+differ by a few BF16 ulps and a token changes only at a near tie (measured on
+real weights: 1,200 of 1,200 semantic tokens identical across 8-bit, BF16 and
+4-bit on two seeds; one of 150 score-planning tokens differed on one seed).
+EOS is observed up to seven tokens late and the extra tokens are discarded.
+The graphs are rebuilt when weights or adapters change.
+
 ---
 
 ## Local agent skill
