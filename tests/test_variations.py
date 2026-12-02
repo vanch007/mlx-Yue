@@ -5,6 +5,38 @@ from yue2.protocol import CODEC_SIZE, MUSIC_END, Sampling
 
 from lyra.sampling import distribution
 from lyra import variations
+from lyra.acoustic_groups import groups
+
+
+@pytest.mark.parametrize("lengths,expected", [
+    ([110, 100, 105, 101, 90], [[0, 2, 3, 1], [4]]),
+    ([111, 100, 105, 101], [[0, 2], [3, 1]]),
+    ([200, 50, 100, 40, 150, 20], [[0, 4], [2, 1], [3, 5]]),
+    ([50, 50, 50], [[0, 1, 2]]),
+])
+def test_length_scheduler(lengths, expected):
+    assert list(groups(lengths)) == expected
+
+
+def test_mixed_acoustic_padding_matches_independent_solves():
+    from lyra.ar import build_ar
+    from lyra.nar import AcousticModel, CachedNAR, Chunk
+    from lyra.acoustic_groups import _Group
+
+    config = dict(hidden_size=64, intermediate_size=96, num_hidden_layers=2,
+                  num_attention_heads=2, num_key_value_heads=1, head_dim=32,
+                  rms_norm_eps=1e-6, rope_theta=1e6, vocab_size=128,
+                  max_position_embeddings=128, max_latent_frames=64,
+                  latent_dim=64, timestep_shift=1.)
+    model = AcousticModel(config, build_ar(config))
+    model.set_dtype(mx.bfloat16)
+    rng = np.random.default_rng(104)
+    rows = [CachedNAR(model, Chunk(list(range(n+3)), rng.standard_normal((n, 64)).astype("f")),
+                      query_chunk_size=8) for n in (9, 21)]
+    refs = [row.solve(3) for row in rows]
+    batched = _Group(rows).solve(3)
+    for lane, ref in enumerate(refs):
+        assert np.corrcoef(batched[lane, :len(ref)].ravel(), ref.ravel())[0, 1] > .998
 
 
 @pytest.mark.parametrize("temperature", [0., 0.8])

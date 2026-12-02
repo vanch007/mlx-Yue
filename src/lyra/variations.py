@@ -9,6 +9,7 @@ from yue2.protocol import CONTEXT, MUSIC_END, SongRequest, resolve_sampling
 from yue2.storage import identity
 
 from .ar import prefill, project_logits
+from .acoustic_groups import synthesize_takes
 from .sampling import RequestRNG, _filter_scores
 
 
@@ -99,7 +100,8 @@ def generate_variations(pipe, request, *, count, batch_size=5, semantic_sampling
         group_start = time.perf_counter()
         ids, ended = _decode_group(model, first, prefix_state, seeds, sampling, check)
         batch_seconds = time.perf_counter() - group_start
-        for lane, (seed, seq, eos) in enumerate(zip(seeds, ids, ended)):
+        sems, noises = [], []
+        for seed, seq, eos in zip(seeds, ids, ended):
             check()
             if not seq:
                 raise ValueError(f"Seed {seed} ended without generating music frames")
@@ -107,16 +109,22 @@ def generate_variations(pipe, request, *, count, batch_size=5, semantic_sampling
             sem = SemanticResult(replace(plan, request=take), seq,
                                  {"batch_seconds": batch_seconds, "content_tokens": len(seq)}, not eos)
             noise = initial_noise(len(seq), seed)
-            nar_start = time.perf_counter()
-            latent = pipe.synthesize(sem, noise=noise, cancelled=cancelled)
+            sems.append(sem)
+            noises.append(noise)
+        latents, acoustic_stats = synthesize_takes(pipe, sems, noises, guard)
+        for lane, (sem, noise, latent, stats) in enumerate(zip(sems, noises, latents, acoustic_stats)):
+            check()
+            take = sem.plan.request
             vae_start = time.perf_counter()
             audio = pipe.decode(latent, cancelled=cancelled)
             end = time.perf_counter()
             config = pipe.effective_config(take, abc_sampling, sampling)
-            config["variations"] = {"version": 1, "score_seed": request.seed, "width": len(seeds),
-                                    "lane": lane, "first_seed_in_group": seeds.start}
+            config["variations"] = {"version": 2, "score_seed": request.seed, "width": len(seeds),
+                                    "lane": lane, "first_seed_in_group": seeds.start,
+                                    "acoustic_widths": [r["width"] for r in stats]}
             stamp = identity({"request": take.to_dict(), "config": config, "weights": pipe.weights})
             timing = {"abc": plan.timing, "semantic": sem.timing, "load": dict(pipe.load_timing),
-                      "shared_setup_seconds": setup_seconds, "nar_seconds": vae_start - nar_start,
-                      "vae_seconds": end - vae_start, "e2e_seconds": setup_seconds + batch_seconds + end - nar_start}
+                      "shared_setup_seconds": setup_seconds, "acoustic_groups": stats,
+                      "nar_seconds": sum(r["group_seconds"] for r in stats),
+                      "vae_seconds": end - vae_start, "e2e_seconds": end - start}
             yield SongResult(audio, 48000, sem, latent, config, pipe.weights, timing, stamp, noise)

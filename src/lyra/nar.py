@@ -666,9 +666,12 @@ class CachedNAR:
         if isinstance(raw_t, bool) or not isinstance(raw_t, Real) or not math.isfinite(raw_t):
             raise ValueError("raw_t must be a finite real number")
         state = self._state_array(state)
-        boundary_state = mx.pad(state, ((1, 1), (0, 0)))
+        return self._velocity_batch(state[None, :, :], raw_t)[0]
+
+    def _velocity_batch(self, state, raw_t):
+        boundary_state = mx.pad(state, ((0, 0), (1, 1), (0, 0)))
         shifted = self.model.shift_timestep(float(raw_t))
-        x = self.model.vae2llm(boundary_state[None, :, :])
+        x = self.model.vae2llm(boundary_state)
 
         # Upstream expands the identical shifted timestep to every acoustic
         # position before the learned BF16 MLP.  Keep that batched arithmetic;
@@ -691,13 +694,13 @@ class CachedNAR:
             value = mx.concatenate([ar_value, value], axis=2)
             attention = self._attend(query, key, value)
             attention = attention.transpose(0, 2, 1, 3).reshape(
-                1, self.nar_length, -1
+                state.shape[0], self.nar_length, -1
             )
             x = x + nar_layer.nar_self_attn.o_proj(attention)
             x = x + nar_layer.nar_mlp(nar_layer.nar_pre_mlp_layernorm(x))
 
         x = self.model.ar_model.model.norm(x)
-        return self.model.llm2vae(x)[0, 1:-1, :]
+        return self.model.llm2vae(x)[:, 1:-1, :]
 
     def solve(
         self,
@@ -743,7 +746,7 @@ class CachedNAR:
                 on_progress(step + 1, steps)
 
         result = np.array(state.astype(mx.float32), dtype=np.float32, copy=True)
-        if result.shape != (self.nar_length - 2, _LATENT_DIM):
+        if result.shape != self._initial_state.shape:
             raise RuntimeError("Acoustic solver returned an invalid latent shape")
         if not np.isfinite(result).all():
             raise FloatingPointError("Acoustic flow matching produced non-finite latents")
