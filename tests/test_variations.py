@@ -25,7 +25,7 @@ def test_each_lane_stops_at_its_own_eos_across_read_boundary(monkeypatch):
 
         def model(self, ids, cache):
             self.step += 1
-            return ids
+            return ids[..., None]
 
     model = Model()
 
