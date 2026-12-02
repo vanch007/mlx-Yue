@@ -704,6 +704,8 @@ class CachedNAR:
         steps=32,
         cancelled: Callable[[], bool] | None = None,
         on_progress: Callable[[int, int], None] | None = None,
+        *,
+        approximate_acoustics=False,
     ) -> np.ndarray:
         """Run the reference midpoint solver (two velocities per step)."""
         if self._closed:
@@ -721,12 +723,36 @@ class CachedNAR:
         half_dt = mx.array(dt / 2.0, dtype=mx.float32)
         full_dt = mx.array(dt, dtype=mx.float32)
         mx.eval(half_dt, full_dt)
+        velocity_at = self.velocity
+        if approximate_acoustics and 2 * steps > 12:
+            # Cosine-spaced refreshes concentrate exact evaluations near both
+            # endpoints. History belongs to this solve, never to the model.
+            last = 2 * steps - 1
+            knots = {round(last * (1 - math.cos(i * math.pi / 11)) / 2) for i in range(12)}
+            position = -1
+            previous = latest = None
+
+            def velocity_at(x, raw_t):
+                nonlocal position, previous, latest
+                position += 1
+                if position in knots:
+                    value = self.velocity(x, raw_t)
+                    previous, latest = latest, (position, value)
+                    return value
+                index, value = latest
+                if previous is None:
+                    return value
+                old_index, old_value = previous
+                scale = min(1., (position - index) / (index - old_index))
+                value = value.astype(mx.float32)
+                return (value + scale * (value - old_value.astype(mx.float32))).astype(mx.bfloat16)
+
         for step in range(steps):
             if cancelled is not None and cancelled():
                 raise InterruptedError("Cancelled during acoustic flow matching")
             t = 1.0 - step * dt
             raw = _logit(t)
-            first = self.velocity(state, raw)
+            first = velocity_at(state, raw)
             mx.eval(first)
             midpoint = state - (first.astype(mx.float32) * half_dt).astype(mx.bfloat16)
 
@@ -734,7 +760,7 @@ class CachedNAR:
                 raise InterruptedError("Cancelled during acoustic flow matching")
             mid_t = t - dt / 2.0
             raw_mid = _logit(mid_t)
-            velocity = self.velocity(midpoint, raw_mid)
+            velocity = velocity_at(midpoint, raw_mid)
             state = state - (velocity.astype(mx.float32) * full_dt).astype(mx.bfloat16)
             # Materializing after every submitted midpoint step prevents the
             # lazy graph from spanning subsequent velocity evaluations.
@@ -796,6 +822,7 @@ def synthesize(
     on_progress: Callable[[int, int], None] | None = None,
     noise=None,
     query_chunk_size=None,
+    approximate_acoustics=False,
 ) -> np.ndarray:
     """Return finite CPU float32 ``[frames,64]`` acoustic latents.
 
@@ -831,7 +858,7 @@ def synthesize(
                 def progress(completed, _chunk_total, *, _index=chunk_index):
                     on_progress(_index * steps + completed, total_steps)
 
-            output.append(engine.solve(steps, cancelled, progress))
+            output.append(engine.solve(steps, cancelled, progress, approximate_acoustics=approximate_acoustics))
         finally:
             engine.close()
 

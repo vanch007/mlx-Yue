@@ -23,6 +23,8 @@ def _pipeline(args, generation_config=None):
         local_files_only=args.offline, memory_budget_gib=args.memory_budget_gib,
         vae_core_frames=args.vae_core_frames, progress=not args.quiet,
         generation_config=generation_config, require_ac=args.require_ac,
+        **({"approximate_acoustics": args.approximate_acoustics}
+           if getattr(args, "approximate_acoustics", None) is not None else {}),
     )
     if getattr(args, "lora", None):
         pipe.load_lora(args.lora, scale=getattr(args, "lora_scale", 1.0))
@@ -150,6 +152,9 @@ def parser():
         command.add_argument("--quiet", action="store_true")
         command.add_argument("--memory-budget-gib", type=float, default=DEFAULT_MEMORY_BUDGET_GIB)
         command.add_argument("--vae-core-frames", type=int, default=256)
+        if name in {"generate", "render-plan", "batch", "cover"}:
+            command.add_argument("--approximate-acoustics", action="store_true", default=None,
+                                 help="Experimental: extrapolate acoustic velocities; changes the waveform")
         command.add_argument("--require-ac", action="store_true")
         command.add_argument("--resume", action="store_true", help="Verify and reuse a completed song")
         command.add_argument("--lora", type=Path, help="Path to custom safetensors LoRA adapter file")
@@ -253,6 +258,7 @@ def main(argv=None):
 
             saved = load_artifacts(args.request)
             config = GenerationConfig.from_dict(saved.config["generation"])
+            args.approximate_acoustics = saved.config.get("acoustic_solver") == "cosine12_linear_v1"
             with _pipeline(args, config) as pipe:
                 start = time.perf_counter()
                 noise = saved.noise

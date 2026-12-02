@@ -20,6 +20,27 @@ class AnalyticFlow(CachedNAR):
         return state
 
 
+@pytest.mark.parametrize("steps,expected_calls", [(5, 10), (32, 12)])
+def test_approximate_solver_refreshes_and_restarts(steps, expected_calls):
+    initial = np.ones((2, 64), dtype=np.float32)
+    calls = []
+
+    class CountingFlow(AnalyticFlow):
+        def velocity(self, state, raw_t):
+            calls.append(raw_t)
+            return state
+
+    flow = CountingFlow(initial)
+    result = flow.solve(steps, approximate_acoustics=True)
+    assert len(calls) == expected_calls
+    assert calls[0] == 20 and calls[-1] < 0
+    calls.clear()
+    np.testing.assert_array_equal(flow.solve(steps, approximate_acoustics=True), result)
+    assert len(calls) == expected_calls
+    if steps == 5:
+        np.testing.assert_array_equal(result, flow.solve(steps))
+
+
 @pytest.mark.parametrize("steps", [7, 32])
 def test_midpoint_matches_source_bf16_solver_with_fractional_step_size(steps):
     initial = np.linspace(-19.7, 21.3, 128, dtype=np.float32).reshape(2, 64)
