@@ -110,7 +110,7 @@ class YuE2Pipeline(ReferencePipeline):
 
     def __init__(
         self, model_dir, vae_dir, *, precision="bf16", generation_config=None,
-        memory_budget_gib=DEFAULT_MEMORY_BUDGET_GIB, vae_core_frames=256,
+        memory_budget_gib=DEFAULT_MEMORY_BUDGET_GIB, vae_core_frames=None,
         query_chunk_size=256, progress=True, resource_path=None, require_ac=False,
         approximate_acoustics=False, acoustic_evaluations=10,
     ):
@@ -122,6 +122,8 @@ class YuE2Pipeline(ReferencePipeline):
             raise ValueError("precision must be bf16, 8bit or 4bit")
         if type(progress) is not bool:
             raise TypeError("progress must be True or False")
+        if vae_core_frames is None:
+            vae_core_frames = 512 if approximate_acoustics and acoustic_evaluations == 8 else 256
         if type(vae_core_frames) is not int or vae_core_frames < 1:
             raise ValueError("vae_core_frames must be a positive integer")
         if query_chunk_size is not None and (type(query_chunk_size) is not int or query_chunk_size < 1):
@@ -137,8 +139,8 @@ class YuE2Pipeline(ReferencePipeline):
         if type(approximate_acoustics) is not bool:
             raise TypeError("approximate_acoustics must be a bool")
         self.approximate_acoustics = approximate_acoustics
-        if type(acoustic_evaluations) is not int or acoustic_evaluations not in (10, 12):
-            raise ValueError("acoustic_evaluations must be 10 or 12")
+        if type(acoustic_evaluations) is not int or acoustic_evaluations not in (8, 10, 12):
+            raise ValueError("acoustic_evaluations must be 8, 10 or 12")
         self.acoustic_evaluations = acoustic_evaluations
         self.generation_config = generation_config or GenerationConfig()
         self.offload_ar = False
@@ -226,6 +228,8 @@ class YuE2Pipeline(ReferencePipeline):
         if saved.is_file():
             metadata = json.loads(saved.read_text())
             kwargs.setdefault("approximate_acoustics", metadata.get("approximate_acoustics", False))
+            if kwargs.get("vae_core_frames") is None:
+                kwargs["vae_core_frames"] = metadata.get("vae_core_frames")
             kwargs.setdefault("acoustic_evaluations", metadata.get(
                 "acoustic_evaluations", 12 if metadata.get("approximate_acoustics") else 10))
             parent = saved.parent
@@ -486,7 +490,9 @@ class YuE2Pipeline(ReferencePipeline):
             rng={"ar": "request_local_mlx", "acoustic": "numpy_pcg64_fp32_full_song_v1"},
         )
         if self.approximate_acoustics:
-            config["acoustic_solver"] = f"cosine{self.acoustic_evaluations}_linear_v1"
+            config["acoustic_solver"] = ("cosine10_pruned_tail_v1" if self.acoustic_evaluations == 8
+                                         else f"cosine{self.acoustic_evaluations}_linear_v1")
+            config["vae_core_frames"] = self.vae_core_frames
         return config
 
     def __call__(self, style=None, lyrics=None, *, tags=None, abc_sampling=None,
@@ -532,6 +538,7 @@ class YuE2Pipeline(ReferencePipeline):
             "source_weights": self.weights,
             "approximate_acoustics": self.approximate_acoustics,
             "acoustic_evaluations": self.acoustic_evaluations,
+            "vae_core_frames": self.vae_core_frames,
         })
 
     def _release_models(self):

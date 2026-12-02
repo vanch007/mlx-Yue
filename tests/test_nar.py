@@ -55,6 +55,22 @@ def test_midpoint_matches_source_bf16_solver_with_fractional_step_size(steps):
     assert progress == [(step, steps) for step in range(1, steps + 1)]
 
 
+def test_fast_tail_preserves_first_eight_reference_refreshes():
+    calls = []
+
+    class CountingFlow(AnalyticFlow):
+        def velocity(self, state, raw_t):
+            calls.append(raw_t)
+            return state
+
+    flow = CountingFlow(np.ones((2, 64), dtype=np.float32))
+    flow.solve(32, approximate_acoustics=True)
+    expected = calls[:8]
+    calls.clear()
+    flow.solve(32, approximate_acoustics=True, acoustic_evaluations=8)
+    assert calls == expected
+
+
 def test_supplied_noise_uses_original_prefix_and_local_codec_at_every_cut():
     prefix = [10, 11, 12]
     codec = list(range(15))

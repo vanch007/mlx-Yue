@@ -282,6 +282,17 @@ vs 9.62 s approximate** for 12.8 s of audio (three interleaved warm trials
 per mode, median). Waveform SNR against stock was **12.0 dB**. This is an
 excerpt timing, not a full-song speed or perceptual quality guarantee.
 
+For a faster preview, use `--fast-acoustic-tail` instead (Python:
+`approximate_acoustics=True, acoustic_evaluations=8`). This keeps the first
+eight **positions of the ten-refresh schedule**, extrapolates the tail, and
+defaults to 512-frame VAE tiles. On the same excerpt at seeds 831001 and
+831002, three interleaved warm trials per setting gave medians of **8.73 vs
+9.43 s** and **8.99 vs 9.38 s** respectively (tail-pruned vs ten-refresh).
+Both retained all 320 semantic tokens. Full stereo waveform correlations
+against ten-refresh were 0.999905 and 0.999914; final-two-second correlations
+were 0.999933 and 0.999934. These measurements are not a guarantee on other
+requests. Saved results identify the schedule and VAE tile size for replay.
+
 Measured on **Apple M3 Max (128 GB Unified Memory)**:
 
 | Stage / Metric | BF16 Baseline | 8-bit Quantized / Optimized | Improvement |

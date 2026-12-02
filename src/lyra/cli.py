@@ -24,7 +24,7 @@ def _pipeline(args, generation_config=None):
         vae_core_frames=args.vae_core_frames, progress=not args.quiet,
         generation_config=generation_config, require_ac=args.require_ac,
         **({"acoustic_evaluations": args.acoustic_evaluations}
-           if hasattr(args, "acoustic_evaluations") else {}),
+           if getattr(args, "acoustic_evaluations", None) is not None else {}),
         **({"approximate_acoustics": args.approximate_acoustics}
            if getattr(args, "approximate_acoustics", None) is not None else {}),
     )
@@ -153,10 +153,14 @@ def parser():
         command.add_argument("--offline", action="store_true")
         command.add_argument("--quiet", action="store_true")
         command.add_argument("--memory-budget-gib", type=float, default=DEFAULT_MEMORY_BUDGET_GIB)
-        command.add_argument("--vae-core-frames", type=int, default=256)
+        command.add_argument("--vae-core-frames", type=int)
         if name in {"generate", "render-plan", "batch", "cover"}:
-            command.add_argument("--approximate-acoustics", action="store_true", default=None,
+            previews = command.add_mutually_exclusive_group()
+            previews.add_argument("--approximate-acoustics", action="store_true", default=None,
                                  help="Experimental: extrapolate acoustic velocities; changes the waveform")
+            previews.add_argument("--fast-acoustic-tail", dest="acoustic_evaluations",
+                                  action="store_const", const=8,
+                                  help="Experimental preview: skip the last two cosine10 refreshes")
         command.add_argument("--require-ac", action="store_true")
         command.add_argument("--resume", action="store_true", help="Verify and reuse a completed song")
         command.add_argument("--lora", type=Path, help="Path to custom safetensors LoRA adapter file")
@@ -192,6 +196,8 @@ def main(argv=None):
             sys.argv = previous
     cli = parser()
     args = cli.parse_args(argv)
+    if getattr(args, "acoustic_evaluations", None) == 8:
+        args.approximate_acoustics = True
     if args.command == "doctor":
         from .commands import doctor
         return doctor(args)
@@ -261,8 +267,11 @@ def main(argv=None):
             saved = load_artifacts(args.request)
             config = GenerationConfig.from_dict(saved.config["generation"])
             solver = saved.config.get("acoustic_solver")
-            args.approximate_acoustics = solver in ("cosine10_linear_v1", "cosine12_linear_v1")
-            args.acoustic_evaluations = 12 if solver == "cosine12_linear_v1" else 10
+            budgets = {"cosine10_linear_v1": 10, "cosine12_linear_v1": 12, "cosine10_pruned_tail_v1": 8}
+            args.approximate_acoustics = solver in budgets
+            args.acoustic_evaluations = budgets.get(solver, 10)
+            if args.vae_core_frames is None:
+                args.vae_core_frames = saved.config.get("vae_core_frames", 256)
             with _pipeline(args, config) as pipe:
                 start = time.perf_counter()
                 noise = saved.noise
