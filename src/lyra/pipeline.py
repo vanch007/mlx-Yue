@@ -112,6 +112,7 @@ class YuE2Pipeline(ReferencePipeline):
         self, model_dir, vae_dir, *, precision="bf16", generation_config=None,
         memory_budget_gib=DEFAULT_MEMORY_BUDGET_GIB, vae_core_frames=256,
         query_chunk_size=256, progress=True, resource_path=None, require_ac=False,
+        ar_execution="eager",
     ):
         require_supported_runtime()
         for name in ("PYTORCH_ENABLE_MPS_FALLBACK", "PYTORCH_MPS_FAST_MATH"):
@@ -133,6 +134,11 @@ class YuE2Pipeline(ReferencePipeline):
         self.device = mx.gpu
         self.memory_budget_gib = float(memory_budget_gib)
         self.vae_core_frames, self.query_chunk_size = vae_core_frames, query_chunk_size
+        from .ar import DECODE_MODES
+
+        if ar_execution not in DECODE_MODES:
+            raise ValueError(f"ar_execution must be one of {', '.join(DECODE_MODES)}")
+        self.ar_execution = ar_execution
         self.generation_config = generation_config or GenerationConfig()
         self.offload_ar = False
         self.lora_path: Path | None = None
@@ -402,7 +408,8 @@ class YuE2Pipeline(ReferencePipeline):
                 if callback is not None:
                     callback(token_phase, token)
             observed = on_output if self.progress else callback
-            result = generate_tokens(model, prefix, sampling, seed, phase, on_token=observed, **kwargs)
+            result = generate_tokens(model, prefix, sampling, seed, phase, on_token=observed,
+                                     decode=self.ar_execution, **kwargs)
             if result[2]:
                 status.finish(status="truncated")
         self._check_execution()
@@ -469,6 +476,7 @@ class YuE2Pipeline(ReferencePipeline):
             nar_dtype="bfloat16", conditioning_precision="bf16",
             attention_opmath="float32", mlx_tf32_enabled=False,
             attention_inputs="promoted_float32" if _full_attention_requires_promotion() else "native_steel_bfloat16",
+            ar_execution=self.ar_execution,
             query_chunk_size=self.query_chunk_size, runtime=self.runtime,
             upstream_commit=UPSTREAM_COMMIT, execution_guard="GPUExecution",
             rng={"ar": "request_local_mlx", "acoustic": "numpy_pcg64_fp32_full_song_v1"},
