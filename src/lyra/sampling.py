@@ -108,7 +108,12 @@ def distribution(
         if (local := native_to_local(int(token), phase)) is not None
     ]
     scores = window_penalty(scores, recent_local, sampling.repetition_penalty)
+    return _filter_scores(scores, sampling, legacy_off)
 
+
+def _filter_scores(scores, sampling, legacy_off=False):
+    """Apply temperature/top-k/top-p independently along each vocabulary row."""
+    expected = scores.shape[-1]
     if sampling.temperature == 0:
         return scores
     if sampling.temperature != 1:
