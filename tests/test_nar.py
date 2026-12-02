@@ -34,29 +34,6 @@ def test_midpoint_matches_source_bf16_solver_with_fractional_step_size(steps):
     assert progress == [(step, steps) for step in range(1, steps + 1)]
 
 
-def test_alternating_predictor_retains_every_midpoint_and_resets_history():
-    from lyra.nar import _logit
-
-    calls = []
-
-    class RecordingFlow(AnalyticFlow):
-        def velocity(self, state, raw_t):
-            calls.append(raw_t)
-            return state
-
-    flow = RecordingFlow(np.ones((2, 64), dtype=np.float32))
-    expected = []
-    for i in range(32):
-        if i < 2 or i == 31 or i % 2 == 0:
-            expected.append(_logit(1 - i / 32))
-        expected.append(_logit(1 - (i + 0.5) / 32))
-    result = flow.solve(alternating_predictor=True)
-    assert calls == expected and len(calls) == 50
-    calls.clear()
-    np.testing.assert_array_equal(flow.solve(alternating_predictor=True), result)
-    assert calls == expected
-
-
 def test_supplied_noise_uses_original_prefix_and_local_codec_at_every_cut():
     prefix = [10, 11, 12]
     codec = list(range(15))

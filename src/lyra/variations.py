@@ -120,8 +120,8 @@ def generate_variations(pipe, request, *, count, batch_size=5, semantic_sampling
             end = time.perf_counter()
             config = pipe.effective_config(take, abc_sampling, sampling)
             config["variations"] = {"version": 3, "score_seed": request.seed, "width": len(seeds),
-                                    "predictor": ("alternating_v1" if pipe.generation_config.ode_steps == 32
-                                                  else "reference"),
+                                    "predictor": config.get("acoustic_solver",
+                                        "alternating_v1" if pipe.generation_config.ode_steps == 32 else "reference"),
                                     "lane": lane, "first_seed_in_group": seeds.start,
                                     "acoustic_widths": [r["width"] for r in stats]}
             stamp = identity({"request": take.to_dict(), "config": config, "weights": pipe.weights})

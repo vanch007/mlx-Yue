@@ -67,6 +67,35 @@ class _Group(CachedNAR):
         return tiles[0] if len(tiles) == 1 else mx.concatenate(tiles, axis=2)
 
 
+def alternating_predictor(velocity, steps):
+    """Extrapolate 14 predictor calls, always recomputing midpoint corrections."""
+    if steps != 32:
+        raise ValueError("Alternating prediction requires 32 midpoint steps")
+    position = -1
+    older = last = None
+
+    def evaluate(state, raw_t):
+        nonlocal position, older, last
+        position += 1
+        step, midpoint = divmod(position, 2)
+        if not midpoint and 2 < step < steps - 1 and step % 2:
+            a, b = last.astype(mx.float32), older.astype(mx.float32)
+            return (a + 0.5 * (a - b)).astype(mx.bfloat16)
+        value = velocity(state, raw_t)
+        if midpoint:
+            older, last = last, value
+        return value
+
+    return evaluate
+
+
+def variation_policy(pipe):
+    preview = getattr(pipe, "acoustic_velocity_policy", None)
+    if preview is not None:
+        return preview
+    return alternating_predictor if pipe.generation_config.ode_steps == 32 else None
+
+
 def synthesize_takes(pipe, sems, noises, cancelled):
     """Return latents in request order; keep the reference chunk cuts and RNG."""
     chunks = [_chunks_with_supplied_noise(s.plan.prefix, s.tokens, s.plan.request.seed,
@@ -94,7 +123,7 @@ def synthesize_takes(pipe, sems, noises, cancelled):
                     for row in rows:
                         row.close()
                 steps = pipe.generation_config.ode_steps
-                z = engine.solve(steps, cancelled, alternating_predictor=(steps == 32))
+                z = engine.solve(steps, cancelled, velocity_policy=variation_policy(pipe))
             elapsed = time.perf_counter() - start
             for j, i in enumerate(lanes):
                 n = len(chunks[i][round_idx].noise)
