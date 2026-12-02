@@ -93,7 +93,8 @@ def synthesize_takes(pipe, sems, noises, cancelled):
                     cleanup.callback(engine.close)
                     for row in rows:
                         row.close()
-                z = engine.solve(pipe.generation_config.ode_steps, cancelled)
+                steps = pipe.generation_config.ode_steps
+                z = engine.solve(steps, cancelled, alternating_predictor=(steps == 32))
             elapsed = time.perf_counter() - start
             for j, i in enumerate(lanes):
                 n = len(chunks[i][round_idx].noise)

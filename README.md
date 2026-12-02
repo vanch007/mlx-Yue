@@ -245,6 +245,13 @@ chunk lengths and considers the next four: if the longest is at most 10%
 longer than the shortest, it batches up to four; otherwise it batches up to
 two. A final singleton renders alone. Padding is masked, waveform decoding
 is per take, and output order follows the seeds.
+At 32 acoustic steps, variations extrapolates 14 predictor slopes from recent
+midpoint velocities and still evaluates all 32 midpoint corrections (50 network
+evaluations instead of 64). Other step counts use the reference midpoint solver.
+On two ten-take batches of mixed-length excerpts from one score on an M3 Max,
+this reduced acoustic synthesis plus waveform decoding time by 19% relative
+to the previous variations solver. All 20 full-waveform and final-two-second
+correlations exceeded 0.998. This is an approximation, not bit-exact synthesis.
 Each `take-SEED` directory contains a normal replayable song, including the
 score, semantic tokens, noise, latents and audio.
 

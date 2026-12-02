@@ -707,11 +707,15 @@ class CachedNAR:
         steps=32,
         cancelled: Callable[[], bool] | None = None,
         on_progress: Callable[[int, int], None] | None = None,
+        *,
+        alternating_predictor: bool = False,
     ) -> np.ndarray:
-        """Run the reference midpoint solver (two velocities per step)."""
+        """Run midpoint integration; variations can reuse slopes for prediction."""
         if self._closed:
             raise RuntimeError("CachedNAR is closed")
         steps = _positive_integer(steps, "steps")
+        if alternating_predictor and steps != 32:
+            raise ValueError("Alternating prediction requires 32 midpoint steps")
         if cancelled is not None and not callable(cancelled):
             raise TypeError("cancelled must be callable")
         if on_progress is not None and not callable(on_progress):
@@ -724,12 +728,19 @@ class CachedNAR:
         half_dt = mx.array(dt / 2.0, dtype=mx.float32)
         full_dt = mx.array(dt, dtype=mx.float32)
         mx.eval(half_dt, full_dt)
+        older = last = None
         for step in range(steps):
             if cancelled is not None and cancelled():
                 raise InterruptedError("Cancelled during acoustic flow matching")
             t = 1.0 - step * dt
             raw = _logit(t)
-            first = self.velocity(state, raw)
+            if alternating_predictor and 2 < step < steps - 1 and step % 2:
+                # Estimate only the predictor. The actual state update below
+                # always uses a fresh velocity at the resulting midpoint.
+                a, b = last.astype(mx.float32), older.astype(mx.float32)
+                first = (a + 0.5 * (a - b)).astype(mx.bfloat16)
+            else:
+                first = self.velocity(state, raw)
             mx.eval(first)
             midpoint = state - (first.astype(mx.float32) * half_dt).astype(mx.bfloat16)
 
@@ -742,6 +753,8 @@ class CachedNAR:
             # Materializing after every submitted midpoint step prevents the
             # lazy graph from spanning subsequent velocity evaluations.
             mx.eval(state)
+            if alternating_predictor:
+                older, last = last, velocity
             if on_progress is not None:
                 on_progress(step + 1, steps)
 
