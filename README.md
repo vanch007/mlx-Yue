@@ -227,6 +227,30 @@ Keep the project skill as the canonical source when linking it into your agent's
 
 ## Python API
 
+### Audition multiple takes of one score
+
+```sh
+mlx-yue variations examples/quickstart.json --count 10 --batch-size 5 \
+  --offline --model /path/to/converted --vae /path/to/vae --output takes
+mlx-yue replay takes/take-831001 --stage decode --offline \
+  --model /path/to/converted --vae /path/to/vae --output selected
+```
+
+Variations plans the score once (or uses the supplied ABC), processes its
+shared prefix once, then samples independent music-token streams for consecutive
+seeds starting at the request seed. `--batch-size` controls how many takes share
+a GPU forward pass. Smaller groups need less KV memory and can deliver the
+first take sooner. Acoustic synthesis and decoding still run per take.
+Each `take-SEED` directory contains a normal replayable song, including the
+score, semantic tokens, noise, latents and audio.
+
+This is a throughput mode for BF16 full/melody requests with CFG 1. Changing
+batch width can change the sampled performance at a given seed (including
+relative to serial `generate`). Save the take you like; replay its artifacts
+rather than regenerating from the seed. For Python, call
+`lyra.variations.generate_variations(pipe, request, count=10, batch_size=5)`
+and iterate over the `SongResult` objects while the pipeline is open.
+
 You can easily integrate `mlx-Yue` into Python projects:
 
 ```python
