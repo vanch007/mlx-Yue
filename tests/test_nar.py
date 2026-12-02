@@ -1,9 +1,12 @@
 """Defend source solver arithmetic and original, non-streaming acoustic cuts."""
 import mlx.core as mx
 import numpy as np
+from functools import partial
+
 import pytest
 import torch
 
+from lyra.acoustic_preview import cosine_preview
 from lyra.nar import AcousticModel, CachedNAR, _attention, _chunks_with_supplied_noise
 from yue2.protocol import CODEC_OFFSET, MUSIC_END
 
@@ -31,11 +34,11 @@ def test_approximate_solver_refreshes_and_restarts(steps, expected_calls):
             return state
 
     flow = CountingFlow(initial)
-    result = flow.solve(steps, approximate_acoustics=True)
+    result = flow.solve(steps, velocity_policy=partial(cosine_preview, acoustic_evaluations=10))
     assert len(calls) == expected_calls
     assert calls[0] == 20 and calls[-1] < 0
     calls.clear()
-    np.testing.assert_array_equal(flow.solve(steps, approximate_acoustics=True), result)
+    np.testing.assert_array_equal(flow.solve(steps, velocity_policy=partial(cosine_preview, acoustic_evaluations=10)), result)
     assert len(calls) == expected_calls
     if steps == 5:
         np.testing.assert_array_equal(result, flow.solve(steps))
@@ -64,10 +67,10 @@ def test_fast_tail_preserves_first_eight_reference_refreshes():
             return state
 
     flow = CountingFlow(np.ones((2, 64), dtype=np.float32))
-    flow.solve(32, approximate_acoustics=True)
+    flow.solve(32, velocity_policy=partial(cosine_preview, acoustic_evaluations=10))
     expected = calls[:8]
     calls.clear()
-    flow.solve(32, approximate_acoustics=True, acoustic_evaluations=8)
+    flow.solve(32, velocity_policy=partial(cosine_preview, acoustic_evaluations=8))
     assert calls == expected
 
 

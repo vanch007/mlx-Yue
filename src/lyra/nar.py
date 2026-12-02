@@ -705,10 +705,9 @@ class CachedNAR:
         cancelled: Callable[[], bool] | None = None,
         on_progress: Callable[[int, int], None] | None = None,
         *,
-        approximate_acoustics=False,
-        acoustic_evaluations=10,
+        velocity_policy=None,
     ) -> np.ndarray:
-        """Run the reference midpoint solver (two velocities per step)."""
+        """Run midpoint integration with a fresh, optional per-solve velocity policy."""
         if self._closed:
             raise RuntimeError("CachedNAR is closed")
         steps = _positive_integer(steps, "steps")
@@ -724,38 +723,7 @@ class CachedNAR:
         half_dt = mx.array(dt / 2.0, dtype=mx.float32)
         full_dt = mx.array(dt, dtype=mx.float32)
         mx.eval(half_dt, full_dt)
-        velocity_at = self.velocity
-        schedule_size = 10 if acoustic_evaluations == 8 else acoustic_evaluations
-        if approximate_acoustics and 2 * steps > schedule_size:
-            # Cosine-spaced refreshes concentrate exact evaluations near both
-            # endpoints. History belongs to this solve, never to the model.
-            last = 2 * steps - 1
-            knots = sorted({
-                round(last * (1 - math.cos(i * math.pi / (schedule_size - 1))) / 2)
-                for i in range(schedule_size)
-            })
-            # Keep the first eight cosine10 refreshes; do not redistribute
-            # eight points across the interval. Extrapolate through the tail.
-            if acoustic_evaluations == 8:
-                knots = knots[:-2]
-            position = -1
-            previous = latest = None
-
-            def velocity_at(x, raw_t):
-                nonlocal position, previous, latest
-                position += 1
-                if position in knots:
-                    value = self.velocity(x, raw_t)
-                    previous, latest = latest, (position, value)
-                    return value
-                index, value = latest
-                if previous is None:
-                    return value
-                old_index, old_value = previous
-                scale = min(1., (position - index) / (index - old_index))
-                value = value.astype(mx.float32)
-                return (value + scale * (value - old_value.astype(mx.float32))).astype(mx.bfloat16)
-
+        velocity_at = self.velocity if velocity_policy is None else velocity_policy(self.velocity, steps)
         for step in range(steps):
             if cancelled is not None and cancelled():
                 raise InterruptedError("Cancelled during acoustic flow matching")
@@ -831,8 +799,7 @@ def synthesize(
     on_progress: Callable[[int, int], None] | None = None,
     noise=None,
     query_chunk_size=None,
-    approximate_acoustics=False,
-    acoustic_evaluations=10,
+    velocity_policy=None,
 ) -> np.ndarray:
     """Return finite CPU float32 ``[frames,64]`` acoustic latents.
 
@@ -868,8 +835,7 @@ def synthesize(
                 def progress(completed, _chunk_total, *, _index=chunk_index):
                     on_progress(_index * steps + completed, total_steps)
 
-            output.append(engine.solve(steps, cancelled, progress, approximate_acoustics=approximate_acoustics,
-                                       acoustic_evaluations=acoustic_evaluations))
+            output.append(engine.solve(steps, cancelled, progress, velocity_policy=velocity_policy))
         finally:
             engine.close()
 

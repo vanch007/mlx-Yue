@@ -154,7 +154,7 @@ def parser():
         command.add_argument("--quiet", action="store_true")
         command.add_argument("--memory-budget-gib", type=float, default=DEFAULT_MEMORY_BUDGET_GIB)
         command.add_argument("--vae-core-frames", type=int)
-        if name in {"generate", "render-plan", "batch", "cover"}:
+        if name in {"generate", "variations", "render-plan", "batch", "cover"}:
             previews = command.add_mutually_exclusive_group()
             previews.add_argument("--approximate-acoustics", action="store_true", default=None,
                                  help="Experimental: extrapolate acoustic velocities; changes the waveform")

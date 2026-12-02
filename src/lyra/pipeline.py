@@ -1,6 +1,7 @@
 """YuE2's public stage protocol with MLX generation and a native MLX FP32 VAE."""
 from __future__ import annotations
 
+from functools import partial
 from contextlib import ExitStack
 from dataclasses import dataclass
 from importlib.metadata import version
@@ -422,6 +423,13 @@ class YuE2Pipeline(ReferencePipeline):
         self._check_execution()
         return result
 
+    @property
+    def acoustic_velocity_policy(self):
+        if not self.approximate_acoustics:
+            return None
+        from .acoustic_preview import cosine_preview
+        return partial(cosine_preview, acoustic_evaluations=self.acoustic_evaluations)
+
     def synthesize(self, semantic, *, cancelled=None, noise=None):
         from .nar import synthesize
 
@@ -447,8 +455,7 @@ class YuE2Pipeline(ReferencePipeline):
                 steps=self.generation_config.ode_steps, context=self.generation_config.context,
                 cancelled=cancelled, on_progress=report, noise=noise,
                 query_chunk_size=self.query_chunk_size,
-                approximate_acoustics=self.approximate_acoustics,
-                acoustic_evaluations=self.acoustic_evaluations,
+                velocity_policy=self.acoustic_velocity_policy,
             )
         self._check_execution()
         return result
