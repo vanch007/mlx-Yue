@@ -666,9 +666,12 @@ class CachedNAR:
         if isinstance(raw_t, bool) or not isinstance(raw_t, Real) or not math.isfinite(raw_t):
             raise ValueError("raw_t must be a finite real number")
         state = self._state_array(state)
-        boundary_state = mx.pad(state, ((1, 1), (0, 0)))
+        return self._velocity_batch(state[None, :, :], raw_t)[0]
+
+    def _velocity_batch(self, state, raw_t):
+        boundary_state = mx.pad(state, ((0, 0), (1, 1), (0, 0)))
         shifted = self.model.shift_timestep(float(raw_t))
-        x = self.model.vae2llm(boundary_state[None, :, :])
+        x = self.model.vae2llm(boundary_state)
 
         # Upstream expands the identical shifted timestep to every acoustic
         # position before the learned BF16 MLP.  Keep that batched arithmetic;
@@ -691,21 +694,23 @@ class CachedNAR:
             value = mx.concatenate([ar_value, value], axis=2)
             attention = self._attend(query, key, value)
             attention = attention.transpose(0, 2, 1, 3).reshape(
-                1, self.nar_length, -1
+                state.shape[0], self.nar_length, -1
             )
             x = x + nar_layer.nar_self_attn.o_proj(attention)
             x = x + nar_layer.nar_mlp(nar_layer.nar_pre_mlp_layernorm(x))
 
         x = self.model.ar_model.model.norm(x)
-        return self.model.llm2vae(x)[0, 1:-1, :]
+        return self.model.llm2vae(x)[:, 1:-1, :]
 
     def solve(
         self,
         steps=32,
         cancelled: Callable[[], bool] | None = None,
         on_progress: Callable[[int, int], None] | None = None,
+        *,
+        velocity_policy=None,
     ) -> np.ndarray:
-        """Run the reference midpoint solver (two velocities per step)."""
+        """Run midpoint integration with a fresh, optional per-solve velocity policy."""
         if self._closed:
             raise RuntimeError("CachedNAR is closed")
         steps = _positive_integer(steps, "steps")
@@ -721,12 +726,13 @@ class CachedNAR:
         half_dt = mx.array(dt / 2.0, dtype=mx.float32)
         full_dt = mx.array(dt, dtype=mx.float32)
         mx.eval(half_dt, full_dt)
+        velocity_at = self.velocity if velocity_policy is None else velocity_policy(self.velocity, steps)
         for step in range(steps):
             if cancelled is not None and cancelled():
                 raise InterruptedError("Cancelled during acoustic flow matching")
             t = 1.0 - step * dt
             raw = _logit(t)
-            first = self.velocity(state, raw)
+            first = velocity_at(state, raw)
             mx.eval(first)
             midpoint = state - (first.astype(mx.float32) * half_dt).astype(mx.bfloat16)
 
@@ -734,7 +740,7 @@ class CachedNAR:
                 raise InterruptedError("Cancelled during acoustic flow matching")
             mid_t = t - dt / 2.0
             raw_mid = _logit(mid_t)
-            velocity = self.velocity(midpoint, raw_mid)
+            velocity = velocity_at(midpoint, raw_mid)
             state = state - (velocity.astype(mx.float32) * full_dt).astype(mx.bfloat16)
             # Materializing after every submitted midpoint step prevents the
             # lazy graph from spanning subsequent velocity evaluations.
@@ -743,7 +749,7 @@ class CachedNAR:
                 on_progress(step + 1, steps)
 
         result = np.array(state.astype(mx.float32), dtype=np.float32, copy=True)
-        if result.shape != (self.nar_length - 2, _LATENT_DIM):
+        if result.shape != self._initial_state.shape:
             raise RuntimeError("Acoustic solver returned an invalid latent shape")
         if not np.isfinite(result).all():
             raise FloatingPointError("Acoustic flow matching produced non-finite latents")

@@ -130,16 +130,19 @@ def parser():
     batch = commands.add_parser("batch", help="Generate serial JSONL requests with verified resume")
     batch.add_argument("--input", required=True, type=Path)
     batch.add_argument("--concurrency", type=int, choices=[1], default=1)
-    for name in ("generate", "plan", "render-plan", "replay", "cover"):
+    for name in ("generate", "variations", "plan", "render-plan", "replay", "cover"):
         command = commands.add_parser(name)
         command.add_argument("request", nargs="?", help="Request JSON, saved plan or song directory")
     cover = commands.choices["cover"]
+    variations = commands.choices["variations"]
+    variations.add_argument("--count", type=int, required=True)
+    variations.add_argument("--batch-size", type=int, default=5)
     cover.add_argument("--audio", required=True, type=Path)
     cover.add_argument("--transcription-model", default="m-a-p/SheetSage2")
     cover.add_argument("--base-model", default="m-a-p/MERT-v2-FullSong")
     cover.add_argument("--cache-dir", default="models/hf-cache")
     cover.add_argument("--task", choices=("full", "melody-full", "melody-vocal"), default="melody-full")
-    for name in ("generate", "plan", "render-plan", "replay", "batch", "cover"):
+    for name in ("generate", "variations", "plan", "render-plan", "replay", "batch", "cover"):
         command = commands.choices[name]
         command.add_argument("--output", required=True, type=Path)
         command.add_argument("--model", help="Converted directory or pinned source checkpoint")
@@ -154,7 +157,7 @@ def parser():
         command.add_argument("--resume", action="store_true", help="Verify and reuse a completed song")
         command.add_argument("--lora", type=Path, help="Path to custom safetensors LoRA adapter file")
         command.add_argument("--lora-scale", type=float, default=1.0, help="Scale factor for custom LoRA (default: 1.0)")
-        if name in {"generate", "plan", "cover"}:
+        if name in {"generate", "variations", "plan", "cover"}:
             command.add_argument("--request", dest="request_file")
             command.add_argument("--abc", "--abc-file", help="Supplied ABC file; bytes are preserved")
             command.add_argument("--mode", "--cot", choices=("full", "melody", "off"))
@@ -216,11 +219,21 @@ def main(argv=None):
     if args.output.exists() and any(args.output.iterdir()):
         cli.error("Output directory must be empty; recordings are never silently overwritten")
     with _resource_monitor(args):
-        if args.command in {"generate", "plan"}:
+        if args.command in {"generate", "variations", "plan"}:
             request = _request(args)
             generation = request.pop("generation_config", None)
             config = None if generation is None else GenerationConfig.from_dict(generation)
             with _pipeline(args, config) as pipe:
+                if args.command == "variations":
+                    from .variations import generate_variations
+                    abc = request.pop("abc_sampling", None)
+                    semantic = request.pop("semantic_sampling", None)
+                    takes = generate_variations(pipe, pipe._request(**request), count=args.count,
+                                                batch_size=args.batch_size, abc_sampling=abc,
+                                                semantic_sampling=semantic)
+                    for song in takes:
+                        _save(song, args.output / f"take-{song.semantic.plan.request.seed}")
+                    return 0
                 if args.command == "plan":
                     from .artifacts import save_plan_artifacts
 

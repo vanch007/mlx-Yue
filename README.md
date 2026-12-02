@@ -227,6 +227,43 @@ Keep the project skill as the canonical source when linking it into your agent's
 
 ## Python API
 
+### Audition multiple takes of one score
+
+```sh
+mlx-yue variations examples/quickstart.json --count 10 --batch-size 5 \
+  --offline --model /path/to/converted --vae /path/to/vae --output takes
+mlx-yue replay takes/take-831001 --stage decode --offline \
+  --model /path/to/converted --vae /path/to/vae --output selected
+```
+
+Variations plans the score once (or uses the supplied ABC), processes its
+shared prefix once, then samples independent music-token streams for consecutive
+seeds starting at the request seed. `--batch-size` controls how many takes share
+a GPU forward pass. Smaller groups need less KV memory and can deliver the
+first take sooner. Within each semantic group, acoustic synthesis sorts actual
+chunk lengths and considers the next four: if the longest is at most 10%
+longer than the shortest, it batches up to four; otherwise it batches up to
+two. A final singleton renders alone. Padding is masked, waveform decoding
+is per take, and output order follows the seeds.
+At 32 acoustic steps, variations extrapolates 14 predictor slopes from recent
+midpoint velocities and still evaluates all 32 midpoint corrections (50 network
+evaluations instead of 64). Other step counts use the reference midpoint solver.
+On two ten-take batches of mixed-length excerpts from one score on an M3 Max,
+this reduced acoustic synthesis plus waveform decoding time by 19% relative
+to the previous variations solver. All 20 full-waveform and final-two-second
+correlations exceeded 0.998. This is an approximation, not bit-exact synthesis.
+Each `take-SEED` directory contains a normal replayable song, including the
+score, semantic tokens, noise, latents and audio.
+
+This is a throughput mode for BF16 full/melody requests with CFG 1. Changing
+batch width can change the sampled performance at a given seed (including
+relative to serial `generate`). Save the take you like; replay its artifacts
+rather than regenerating from the seed. Use `replay --stage decode` to retain
+the selected batched latents; single-take acoustic resynthesis may differ
+slightly from the batched waveform. For Python, call
+`lyra.variations.generate_variations(pipe, request, count=10, batch_size=5)`
+and iterate over the `SongResult` objects while the pipeline is open.
+
 You can easily integrate `mlx-Yue` into Python projects:
 
 ```python
