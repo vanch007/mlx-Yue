@@ -20,7 +20,7 @@ class AnalyticFlow(CachedNAR):
         return state
 
 
-@pytest.mark.parametrize("steps,expected_calls", [(5, 10), (32, 12)])
+@pytest.mark.parametrize("steps,expected_calls", [(5, 10), (32, 10)])
 def test_approximate_solver_refreshes_and_restarts(steps, expected_calls):
     initial = np.ones((2, 64), dtype=np.float32)
     calls = []

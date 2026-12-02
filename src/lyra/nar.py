@@ -706,6 +706,7 @@ class CachedNAR:
         on_progress: Callable[[int, int], None] | None = None,
         *,
         approximate_acoustics=False,
+        acoustic_evaluations=10,
     ) -> np.ndarray:
         """Run the reference midpoint solver (two velocities per step)."""
         if self._closed:
@@ -724,11 +725,14 @@ class CachedNAR:
         full_dt = mx.array(dt, dtype=mx.float32)
         mx.eval(half_dt, full_dt)
         velocity_at = self.velocity
-        if approximate_acoustics and 2 * steps > 12:
+        if approximate_acoustics and 2 * steps > acoustic_evaluations:
             # Cosine-spaced refreshes concentrate exact evaluations near both
             # endpoints. History belongs to this solve, never to the model.
             last = 2 * steps - 1
-            knots = {round(last * (1 - math.cos(i * math.pi / 11)) / 2) for i in range(12)}
+            knots = {
+                round(last * (1 - math.cos(i * math.pi / (acoustic_evaluations - 1))) / 2)
+                for i in range(acoustic_evaluations)
+            }
             position = -1
             previous = latest = None
 
@@ -823,6 +827,7 @@ def synthesize(
     noise=None,
     query_chunk_size=None,
     approximate_acoustics=False,
+    acoustic_evaluations=10,
 ) -> np.ndarray:
     """Return finite CPU float32 ``[frames,64]`` acoustic latents.
 
@@ -858,7 +863,8 @@ def synthesize(
                 def progress(completed, _chunk_total, *, _index=chunk_index):
                     on_progress(_index * steps + completed, total_steps)
 
-            output.append(engine.solve(steps, cancelled, progress, approximate_acoustics=approximate_acoustics))
+            output.append(engine.solve(steps, cancelled, progress, approximate_acoustics=approximate_acoustics,
+                                       acoustic_evaluations=acoustic_evaluations))
         finally:
             engine.close()
 

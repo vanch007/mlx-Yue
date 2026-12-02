@@ -112,7 +112,7 @@ class YuE2Pipeline(ReferencePipeline):
         self, model_dir, vae_dir, *, precision="bf16", generation_config=None,
         memory_budget_gib=DEFAULT_MEMORY_BUDGET_GIB, vae_core_frames=256,
         query_chunk_size=256, progress=True, resource_path=None, require_ac=False,
-        approximate_acoustics=False,
+        approximate_acoustics=False, acoustic_evaluations=10,
     ):
         require_supported_runtime()
         for name in ("PYTORCH_ENABLE_MPS_FALLBACK", "PYTORCH_MPS_FAST_MATH"):
@@ -137,6 +137,9 @@ class YuE2Pipeline(ReferencePipeline):
         if type(approximate_acoustics) is not bool:
             raise TypeError("approximate_acoustics must be a bool")
         self.approximate_acoustics = approximate_acoustics
+        if type(acoustic_evaluations) is not int or acoustic_evaluations not in (10, 12):
+            raise ValueError("acoustic_evaluations must be 10 or 12")
+        self.acoustic_evaluations = acoustic_evaluations
         self.generation_config = generation_config or GenerationConfig()
         self.offload_ar = False
         self.lora_path: Path | None = None
@@ -223,6 +226,8 @@ class YuE2Pipeline(ReferencePipeline):
         if saved.is_file():
             metadata = json.loads(saved.read_text())
             kwargs.setdefault("approximate_acoustics", metadata.get("approximate_acoustics", False))
+            kwargs.setdefault("acoustic_evaluations", metadata.get(
+                "acoustic_evaluations", 12 if metadata.get("approximate_acoustics") else 10))
             parent = saved.parent
             model = parent / metadata["model"]
             if vae == VAE_REPO:
@@ -439,6 +444,7 @@ class YuE2Pipeline(ReferencePipeline):
                 cancelled=cancelled, on_progress=report, noise=noise,
                 query_chunk_size=self.query_chunk_size,
                 approximate_acoustics=self.approximate_acoustics,
+                acoustic_evaluations=self.acoustic_evaluations,
             )
         self._check_execution()
         return result
@@ -480,7 +486,7 @@ class YuE2Pipeline(ReferencePipeline):
             rng={"ar": "request_local_mlx", "acoustic": "numpy_pcg64_fp32_full_song_v1"},
         )
         if self.approximate_acoustics:
-            config["acoustic_solver"] = "cosine12_linear_v1"
+            config["acoustic_solver"] = f"cosine{self.acoustic_evaluations}_linear_v1"
         return config
 
     def __call__(self, style=None, lyrics=None, *, tags=None, abc_sampling=None,
@@ -525,6 +531,7 @@ class YuE2Pipeline(ReferencePipeline):
             "model": "generator", "vae": "vae", "generation_config": self.generation_config.to_dict(),
             "source_weights": self.weights,
             "approximate_acoustics": self.approximate_acoustics,
+            "acoustic_evaluations": self.acoustic_evaluations,
         })
 
     def _release_models(self):

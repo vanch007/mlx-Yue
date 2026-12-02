@@ -23,6 +23,8 @@ def _pipeline(args, generation_config=None):
         local_files_only=args.offline, memory_budget_gib=args.memory_budget_gib,
         vae_core_frames=args.vae_core_frames, progress=not args.quiet,
         generation_config=generation_config, require_ac=args.require_ac,
+        **({"acoustic_evaluations": args.acoustic_evaluations}
+           if hasattr(args, "acoustic_evaluations") else {}),
         **({"approximate_acoustics": args.approximate_acoustics}
            if getattr(args, "approximate_acoustics", None) is not None else {}),
     )
@@ -258,7 +260,9 @@ def main(argv=None):
 
             saved = load_artifacts(args.request)
             config = GenerationConfig.from_dict(saved.config["generation"])
-            args.approximate_acoustics = saved.config.get("acoustic_solver") == "cosine12_linear_v1"
+            solver = saved.config.get("acoustic_solver")
+            args.approximate_acoustics = solver in ("cosine10_linear_v1", "cosine12_linear_v1")
+            args.acoustic_evaluations = 12 if solver == "cosine12_linear_v1" else 10
             with _pipeline(args, config) as pipe:
                 start = time.perf_counter()
                 noise = saved.noise

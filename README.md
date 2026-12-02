@@ -271,15 +271,15 @@ print(f"Generated {result.audio_seconds:.1f}s song at outputs/my_song/audio.flac
 **Experimental fast acoustic previews:** add `--approximate-acoustics` to
 `mlx-yue generate`, or pass `approximate_acoustics=True` to
 `YuE2Pipeline.from_pretrained`. The normal solver remains the default. With
-32 midpoint steps, the preview evaluates the acoustic network at 12
+32 midpoint steps, the preview evaluates the acoustic network at 10
 cosine-spaced positions per chunk instead of 64, extrapolating velocities
 between them. Semantic token generation is unchanged; the decoded waveform
 is **not** identical. Use the default solver for a reference render.
 
 On one M3 Max (30 GPU cores), the BF16 quickstart with supplied ABC, seed
 831001, 320 semantic frames and `query_chunk_size=1024` took **20.30 s stock
-vs 9.93 s approximate** for 12.8 s of audio (three interleaved warm trials
-per mode, median). Waveform SNR against stock was **13.97 dB**. This is an
+vs 9.62 s approximate** for 12.8 s of audio (three interleaved warm trials
+per mode, median). Waveform SNR against stock was **12.0 dB**. This is an
 excerpt timing, not a full-song speed or perceptual quality guarantee.
 
 Measured on **Apple M3 Max (128 GB Unified Memory)**:
