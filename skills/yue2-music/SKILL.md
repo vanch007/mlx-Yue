@@ -14,10 +14,13 @@ Use local **mlx-Yue** to turn a musical brief into a reproducible song.
    For lyrics/prompt-only requests, return the draft without running generation.
 3. Choose a path: `full` generated/supplied ABC for melody + harmony; `melody`
    generated/supplied chord-free ABC for free accompaniment; `off` for direct audio.
-   Audio cover: transcribe, inspect ABC, then regenerate. For instrumental covers and pure
-   instrumental generation, use `--instrumental` (or `scripts/instrumentalize.py` /
-   `scripts/instrumental.py`) to transfer vocal leads to `Ins`, fill `Vocal` with rests,
-   apply section-only lyrics and negative vocal prompts, and synthesize pure instrumental audio.
+   Audio cover: transcribe, inspect ABC, then regenerate. Use `mlx-yue cover --instrumental`
+   to transfer the transcribed vocal lead to `Ins`, keep compatible chords on rests in
+   `Vocal`, and apply instrumental style cues. For an existing native ABC score,
+   use `python scripts/instrumentalize.py score.abc --output instrumental.abc` to edit
+   the score or `python scripts/instrumental.py score.abc --output request.json` to
+   prepare a request with section labels for `mlx-yue generate`. Vocal suppression
+   depends on the generated audio.
    Real-audio tokenization & reconstruction: use RealAudio v4 (`scripts/realaudio_tool.py`
    or `mlx-yue realaudio`) to encode real recordings into 25Hz semantic tokens and
    reconstruct via NAR LoRA adapter and VAE.
