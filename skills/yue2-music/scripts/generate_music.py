@@ -70,6 +70,8 @@ def configure(data, request_path, profile="standard", preview_seconds=None, acti
     gc = GenerationConfig.from_dict(config)
     resolve_sampling(data.get("abc_sampling"), gc.abc)
     resolve_sampling(data.get("semantic_sampling"), gc.semantic)
+    if "instrumental" in data and type(data["instrumental"]) is not bool:
+        raise ValueError("instrumental must be a JSON boolean")
     fields = {k: v for k, v in data.items() if k not in {"generation_config", "abc_sampling", "semantic_sampling", "instrumental"}}
     req = SongRequest(**fields)  # Reject unsupported ACE-Step fields and invalid counts.
     if req.abc:
@@ -77,7 +79,8 @@ def configure(data, request_path, profile="standard", preview_seconds=None, acti
         score = parse_abc(req.abc)
         if req.cot == "melody" and any(v.chords for v in score.voices.values()):
             raise ValueError("melody ABC contains chords; run mlx-yue abc strip-chords first")
-    return {**req.to_dict(), **{k: data[k] for k in ("generation_config", "abc_sampling", "semantic_sampling") if k in data}}
+    cli_fields = ("generation_config", "abc_sampling", "semantic_sampling", "instrumental")
+    return {**req.to_dict(), **{k: data[k] for k in cli_fields if k in data}}
 
 
 def model_paths(root, model=None, vae=None):
