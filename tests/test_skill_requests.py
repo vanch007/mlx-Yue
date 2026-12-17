@@ -9,12 +9,17 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from lyra.cli import _request, parser
+
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "skills/yue2-music/scripts"
 with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
     SPEC = importlib.util.spec_from_file_location("skill_requests", SCRIPTS / "run_yue2.py")
     MODULE = importlib.util.module_from_spec(SPEC)
     SPEC.loader.exec_module(MODULE)
+    GENERATE_SPEC = importlib.util.spec_from_file_location("skill_generate", SCRIPTS / "generate_music.py")
+    GENERATE = importlib.util.module_from_spec(GENERATE_SPEC)
+    GENERATE_SPEC.loader.exec_module(GENERATE)
 
 ABC = '''X:1
 T:
@@ -33,6 +38,25 @@ Z|
 
 
 class RequestChecks(unittest.TestCase):
+    def test_instrumental_survives_skill_preflight_and_native_request(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "request.json"
+            request = {"style": "piano", "lyrics": "[Verse]", "cot": "off", "instrumental": True}
+            normalized = GENERATE.configure(request, path)
+            self.assertIs(normalized["instrumental"], True)
+            path.write_text(json.dumps(normalized))
+            args = parser().parse_args(["generate", str(path), "--output", directory])
+            native = _request(args)
+            self.assertIs(native["instrumental"], True)
+            self.assertIn("no vocals", native["style"].lower())
+            self.assertIn("no singing", native["style"].lower())
+
+    def test_instrumental_false_is_preserved_and_string_is_rejected(self):
+        request = {"style": "piano", "lyrics": "[Verse]", "cot": "off", "instrumental": False}
+        self.assertIs(GENERATE.configure(request, Path("request.json"))["instrumental"], False)
+        with self.assertRaisesRegex(ValueError, "JSON boolean"):
+            GENERATE.configure({**request, "instrumental": "false"}, Path("request.json"))
+
     def prepare(self, directory, request, *, abc_file=None, cot=None, action="generate"):
         path = directory / "request.json"
         path.write_text(json.dumps({"style": "Piano pop", "lyrics": "A new day", **request}))
