@@ -117,6 +117,60 @@ The pre-converted repository contains everything needed for inference:
 - `vae/` (`model.safetensors`, `config.json` - 48kHz FP32 Oobleck VAE decoder)
 - `qwen.tiktoken` & model configs
 
+The download combines the generator, VAE, and Hub metadata in one directory.
+The generator checks its file tree against `conversion.json`, so give it a
+dedicated directory. Keep the snapshot intact and prepare two runtime directories
+on the same filesystem. The following uses hardlinks to avoid copying weights.
+Run it in the repository root with fresh `models/converted` and `models/vae`
+destinations.
+
+```bash
+python - <<'PY'
+import json
+from pathlib import Path
+
+snapshot = Path("models/mlx-Yue2-3B").resolve(strict=True)
+generator = Path("models/converted")
+vae = Path("models/vae")
+manifest = json.loads((snapshot / "conversion.json").read_text(encoding="utf-8"))
+names = [*manifest["files"], "conversion.json"]
+if (snapshot / "README.md").is_file():
+    names.append("README.md")
+
+files = []
+for name in names:
+    relative = Path(name)
+    source = (snapshot / relative).resolve(strict=True)
+    if relative.is_absolute() or ".." in relative.parts or not source.is_relative_to(snapshot):
+        raise ValueError(f"Invalid generator file path: {name}")
+    files.append((source, generator / relative))
+
+vae_source = snapshot / "vae"
+for name in ("config.json", "model.safetensors", "weights_manifest.json"):
+    if not (vae_source / name).is_file():
+        raise FileNotFoundError(vae_source / name)
+for source in sorted(vae_source.rglob("*")):
+    if source.is_file():
+        files.append((source, vae / source.relative_to(vae_source)))
+
+for directory in (generator, vae):
+    if directory.exists() or directory.is_symlink():
+        raise FileExistsError(directory)
+generator.mkdir()
+vae.mkdir()
+for source, target in files:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.hardlink_to(source)
+PY
+
+export LYRA_VAE="$PWD/models/vae"
+mlx-yue doctor --model models/converted --vae "$LYRA_VAE" --verify-hashes
+```
+
+Continue to the quickstart after Doctor reports a pass for both the generator and
+VAE. Hardlinks share file contents with the snapshot, so treat the weights in
+both locations as read-only.
+
 #### Option B: Automatic Conversion from Official Upstream
 
 Alternatively, convert weights automatically from the official Hugging Face repository:
