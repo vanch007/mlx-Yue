@@ -23,6 +23,7 @@ def _pipeline(args, generation_config=None):
         local_files_only=args.offline, memory_budget_gib=args.memory_budget_gib,
         vae_core_frames=args.vae_core_frames, progress=not args.quiet,
         generation_config=generation_config, require_ac=args.require_ac,
+        ar_execution="compiled" if getattr(args, "compiled_decode", False) else "eager",
         **({"acoustic_evaluations": args.acoustic_evaluations}
            if getattr(args, "acoustic_evaluations", None) is not None else {}),
         **({"approximate_acoustics": args.approximate_acoustics}
@@ -164,6 +165,8 @@ def parser():
             previews.add_argument("--fast-acoustic-tail", dest="acoustic_evaluations",
                                   action="store_const", const=8,
                                   help="Experimental preview: skip the last two cosine10 refreshes")
+        command.add_argument("--compiled-decode", action="store_true",
+                             help="Compiled per-layer AR decode with batched token reads (bit-identical, faster)")
         command.add_argument("--require-ac", action="store_true")
         command.add_argument("--resume", action="store_true", help="Verify and reuse a completed song")
         command.add_argument("--lora", type=Path, help="Path to custom safetensors LoRA adapter file")
