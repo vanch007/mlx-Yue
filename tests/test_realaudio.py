@@ -1,7 +1,10 @@
 """Tests for realaudio v4 tokenization, MLX head, and NAR LoRA adapter."""
+from pathlib import Path
+
 import numpy as np
 import mlx.core as mx
 import mlx.nn as nn
+import pytest
 
 from lyra.realaudio.tokenizer import (
     MLXRealAudioTokenizerHead,
@@ -64,7 +67,10 @@ def test_predict_tokens_stitching():
 
 
 def test_load_converted_tokenizer_head():
-    head = load_tokenizer_head("models/realaudio-v4/converted")
+    model_dir = Path("models/realaudio-v4/converted")
+    if not (model_dir / "tokenizer_head.safetensors").is_file():
+        pytest.skip("RealAudio v4 converted weights not present locally")
+    head = load_tokenizer_head(model_dir)
     assert head.d_in == 1024
     assert head.d_model == 512
     assert head.window_size == 512
@@ -72,7 +78,10 @@ def test_load_converted_tokenizer_head():
 
 
 def test_nar_lora_adapter_apply_and_revert():
-    adapter = NARLoRAAdapter.from_safetensors("models/realaudio-v4/converted")
+    model_dir = Path("models/realaudio-v4/converted")
+    if not (model_dir / "nar_lora.safetensors").is_file():
+        pytest.skip("RealAudio v4 converted weights not present locally")
+    adapter = NARLoRAAdapter.from_safetensors(model_dir)
     assert len(adapter.lora_weights) == 392
     assert "vae2llm" in adapter.io_weights
     assert "llm2vae" in adapter.io_weights

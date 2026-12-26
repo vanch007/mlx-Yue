@@ -58,6 +58,27 @@ def test_midpoint_matches_source_bf16_solver_with_fractional_step_size(steps):
     assert progress == [(step, steps) for step in range(1, steps + 1)]
 
 
+@pytest.mark.parametrize("solver", ["euler", "heun"])
+def test_fast_flow_matching_solvers_produce_finite_latents(solver):
+    initial = np.linspace(-10.0, 10.0, 128, dtype=np.float32).reshape(2, 64)
+    flow = AnalyticFlow(initial)
+    progress = []
+    actual = flow.solve(steps=8, solver=solver, on_progress=lambda completed, total: progress.append((completed, total)))
+    assert actual.shape == (2, 64)
+    assert np.isfinite(actual).all()
+    assert progress == [(step, 8) for step in range(1, 9)]
+
+
+def test_velocity_policy_rejects_non_midpoint_solver():
+    flow = AnalyticFlow(np.ones((2, 64), dtype=np.float32))
+    with pytest.raises(ValueError, match="velocity_policy only supports the 'midpoint' solver"):
+        flow.solve(
+            steps=8,
+            solver="euler",
+            velocity_policy=partial(cosine_preview, acoustic_evaluations=10),
+        )
+
+
 def test_fast_tail_preserves_first_eight_reference_refreshes():
     calls = []
 

@@ -43,6 +43,10 @@ def _request(args):
         value = getattr(args, key, None)
         if value is not None:
             request[key] = value
+    if getattr(args, "steps", None) is not None:
+        request.setdefault("generation_config", {})["ode_steps"] = args.steps
+    if getattr(args, "solver", None) is not None:
+        request["solver"] = args.solver
     if args.lyrics_file:
         request["lyrics"] = Path(args.lyrics_file).read_bytes().decode("utf-8")
     if args.abc is not None:
@@ -115,11 +119,16 @@ def _render_plan(pipe, plan, semantic_sampling=None):
 def parser():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name, help_text in (("music", "Agent generation/planning helper"),
-                            ("abc", "Inspect, compare or strip chords from ABC"),
-                            ("listen", "Build a local listening comparison page"),
-                            ("transcribe", "Transcribe source audio with SheetSage2"),
-                            ("realaudio", "Real-audio tokenization, LoRA reconstruction and step comparisons")):
+    subcommands = [
+        ("music", "Agent generation/planning helper"),
+        ("abc", "Inspect, compare or strip chords from ABC"),
+        ("listen", "Build a local listening comparison page"),
+        ("transcribe", "Transcribe source audio with SheetSage2"),
+        ("realaudio", "Real-audio tokenization, LoRA reconstruction and step comparisons"),
+    ]
+    if (Path(__file__).resolve().parent / "music_tools" / "cross_cover.py").is_file():
+        subcommands.append(("cross-cover", "Aligned cross-language singing with the original accompaniment"))
+    for name, help_text in subcommands:
         commands.add_parser(name, help=help_text, add_help=False).add_argument("arguments", nargs=argparse.REMAINDER)
     prep = commands.add_parser("prepare", help="Fetch pinned checkpoints and convert the generator")
     prep.add_argument("--source")
@@ -176,6 +185,9 @@ def parser():
             command.add_argument("--abc", "--abc-file", help="Supplied ABC file; bytes are preserved")
             command.add_argument("--mode", "--cot", choices=("full", "melody", "off"))
             command.add_argument("--style")
+            command.add_argument("--steps", type=int, help="NAR flow matching ODE steps (e.g. 32 standard, 8 fast)")
+            command.add_argument("--solver", choices=("midpoint", "euler", "heun"), default=None,
+                                 help="NAR flow matching ODE solver (default: midpoint; euler is 2x faster)")
             lyrics = command.add_mutually_exclusive_group()
             lyrics.add_argument("--lyrics")
             lyrics.add_argument("--lyrics-file")
@@ -191,6 +203,8 @@ def parser():
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     helpers = {"music": "run_yue2", "abc": "abc_tools", "listen": "listen", "transcribe": "transcribe", "realaudio": "realaudio"}
+    if (Path(__file__).resolve().parent / "music_tools" / "cross_cover.py").is_file():
+        helpers["cross-cover"] = "cross_cover"
     if argv and argv[0] in helpers:
         import importlib
         module = importlib.import_module(".music_tools." + helpers[argv[0]], __package__)

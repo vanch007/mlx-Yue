@@ -436,7 +436,7 @@ class YuE2Pipeline(ReferencePipeline):
         from .acoustic_preview import cosine_preview
         return partial(cosine_preview, acoustic_evaluations=self.acoustic_evaluations)
 
-    def synthesize(self, semantic, *, cancelled=None, noise=None):
+    def synthesize(self, semantic, *, cancelled=None, noise=None, solver=None):
         from .nar import synthesize
 
         self._check_execution()
@@ -449,6 +449,9 @@ class YuE2Pipeline(ReferencePipeline):
         cancelled = self._guarded_cancelled(cancelled)
         if cancelled():
             raise InterruptedError("Cancelled before acoustic prefill")
+        ode_solver = solver or getattr(self.generation_config, "ode_method", "midpoint")
+        if self.approximate_acoustics and ode_solver != "midpoint":
+            raise ValueError("approximate_acoustics only supports the 'midpoint' solver")
         model = self._load_model(for_nar=True)
         with self._status("Synthesizing audio", unit="steps") as status:
             def report(completed, total):
@@ -458,7 +461,8 @@ class YuE2Pipeline(ReferencePipeline):
 
             result = synthesize(
                 model, semantic.plan.prefix, semantic.tokens, semantic.plan.request.seed,
-                steps=self.generation_config.ode_steps, context=self.generation_config.context,
+                steps=self.generation_config.ode_steps, solver=ode_solver,
+                context=self.generation_config.context,
                 cancelled=cancelled, on_progress=report, noise=noise,
                 query_chunk_size=self.query_chunk_size,
                 velocity_policy=self.acoustic_velocity_policy,
@@ -512,15 +516,19 @@ class YuE2Pipeline(ReferencePipeline):
     def __call__(self, style=None, lyrics=None, *, tags=None, abc_sampling=None,
                  semantic_sampling=None, cancelled=None, on_token=None, **kwargs):
         self._check_execution()
+        solver = kwargs.pop("solver", None)
         request = self._request(style, lyrics, tags=tags, **kwargs)
         config = self.effective_config(request, abc_sampling, semantic_sampling)
+        ode_solver = solver or getattr(self.generation_config, "ode_method", "midpoint")
+        if ode_solver != "midpoint":
+            config["ode_solver"] = ode_solver
         request_id = identity({"request": request.to_dict(), "config": config, "weights": self.weights})
         start = time.perf_counter()
         plan = self.plan(request=request, abc_sampling=abc_sampling, cancelled=cancelled, on_token=on_token)
         semantic = self.generate_semantic(plan, sampling=semantic_sampling, cancelled=cancelled, on_token=on_token)
         noise = initial_noise(len(semantic.tokens), request.seed)
         nar_start = time.perf_counter()
-        latents = self.synthesize(semantic, cancelled=cancelled, noise=noise)
+        latents = self.synthesize(semantic, cancelled=cancelled, noise=noise, solver=solver)
         nar_seconds = time.perf_counter() - nar_start
         if self._guarded_cancelled(cancelled)():
             raise InterruptedError("Cancelled before VAE")

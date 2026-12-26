@@ -708,12 +708,17 @@ class CachedNAR:
         cancelled: Callable[[], bool] | None = None,
         on_progress: Callable[[int, int], None] | None = None,
         *,
+        solver: str = "midpoint",
         velocity_policy=None,
     ) -> np.ndarray:
-        """Run midpoint integration with a fresh, optional per-solve velocity policy."""
+        """Run acoustic flow matching with midpoint (reference), euler (fast), or heun."""
         if self._closed:
             raise RuntimeError("CachedNAR is closed")
         steps = _positive_integer(steps, "steps")
+        if solver not in {"midpoint", "euler", "heun"}:
+            raise ValueError(f"Unknown solver {solver!r}; choose 'midpoint', 'euler', or 'heun'")
+        if velocity_policy is not None and solver != "midpoint":
+            raise ValueError("velocity_policy only supports the 'midpoint' solver")
         if cancelled is not None and not callable(cancelled):
             raise TypeError("cancelled must be callable")
         if on_progress is not None and not callable(on_progress):
@@ -727,22 +732,33 @@ class CachedNAR:
         full_dt = mx.array(dt, dtype=mx.float32)
         mx.eval(half_dt, full_dt)
         velocity_at = self.velocity if velocity_policy is None else velocity_policy(self.velocity, steps)
+        times = [1.0 - step * dt for step in range(steps)]
+        raw_times = [_logit(t) for t in times]
+        raw_mids = [_logit(t - dt / 2.0) for t in times] if solver == "midpoint" else None
+        raw_nexts = [_logit(t - dt) for t in times] if solver == "heun" else None
         for step in range(steps):
             if cancelled is not None and cancelled():
                 raise InterruptedError("Cancelled during acoustic flow matching")
-            t = 1.0 - step * dt
-            raw = _logit(t)
-            first = velocity_at(state, raw)
+            first = velocity_at(state, raw_times[step])
             mx.eval(first)
-            midpoint = state - (first.astype(mx.float32) * half_dt).astype(mx.bfloat16)
 
-            if cancelled is not None and cancelled():
-                raise InterruptedError("Cancelled during acoustic flow matching")
-            mid_t = t - dt / 2.0
-            raw_mid = _logit(mid_t)
-            velocity = velocity_at(midpoint, raw_mid)
-            state = state - (velocity.astype(mx.float32) * full_dt).astype(mx.bfloat16)
-            # Materializing after every submitted midpoint step prevents the
+            if solver == "euler":
+                state = state - (first.astype(mx.float32) * full_dt).astype(mx.bfloat16)
+            elif solver == "midpoint":
+                midpoint = state - (first.astype(mx.float32) * half_dt).astype(mx.bfloat16)
+                if cancelled is not None and cancelled():
+                    raise InterruptedError("Cancelled during acoustic flow matching")
+                velocity = velocity_at(midpoint, raw_mids[step])
+                state = state - (velocity.astype(mx.float32) * full_dt).astype(mx.bfloat16)
+            else:
+                euler_state = state - (first.astype(mx.float32) * full_dt).astype(mx.bfloat16)
+                if cancelled is not None and cancelled():
+                    raise InterruptedError("Cancelled during acoustic flow matching")
+                second = velocity_at(euler_state, raw_nexts[step])
+                avg_velocity = (first.astype(mx.float32) + second.astype(mx.float32)) * half_dt
+                state = state - avg_velocity.astype(mx.bfloat16)
+
+            # Materializing after every submitted step prevents the
             # lazy graph from spanning subsequent velocity evaluations.
             mx.eval(state)
             if on_progress is not None:
@@ -797,6 +813,7 @@ def synthesize(
     seed: int,
     *,
     steps=32,
+    solver: str = "midpoint",
     context=CONTEXT,
     cancelled: Callable[[], bool] | None = None,
     on_progress: Callable[[int, int], None] | None = None,
@@ -838,7 +855,9 @@ def synthesize(
                 def progress(completed, _chunk_total, *, _index=chunk_index):
                     on_progress(_index * steps + completed, total_steps)
 
-            output.append(engine.solve(steps, cancelled, progress, velocity_policy=velocity_policy))
+            output.append(engine.solve(
+                steps, cancelled, progress, solver=solver, velocity_policy=velocity_policy
+            ))
         finally:
             engine.close()
 

@@ -47,3 +47,15 @@ htmlcov/
 /reports/*-fixture/
 *.log
 reports/**/*.log
+
+# Local agent notes & personal working inputs
+.ai_memory.md
+.ai_project.md
+inputs/
+reports/x-feedback-20260915/*.xml
+reports/x-feedback-20260915/candidates.*
+reports/x-feedback-20260915/final-tests.txt
+reports/x-feedback-20260915/numerical-rerun.txt
+reports/x-feedback-20260915/reply.json
+reports/x-feedback-20260915/unit-*.txt
+skills/yue2-music/reports/*.json

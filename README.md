@@ -20,10 +20,22 @@ Featuring 15 complete songs evaluated across 6 languages and 5 generation modes.
 
 ---
 
+## 15-Second Audio Demo (Hear It First)
+
+[![mlx-Yue 15.8s Apple Silicon Demo — Editable ABC Score to 160 BPM Heavy Metal (0.72 RTF) & Raw Piano to Native MLX Lo-Fi Cover (0.90 RTF)](docs/assets/mlx_yue_demo_poster.jpg)](docs/assets/mlx_yue_demo_15s.mp4)
+
+- **Click the poster above** to play the 15.8s 1280×720 H.264/AAC demo (`docs/assets/mlx_yue_demo_15s.mp4`, real M3 Max 128 GB output, loudness-matched `-14 LUFS`, 48 kHz stereo, `0 PyTorch`):
+  - **0:00–0:07.8** — Symbolic ABC score → 160 BPM heavy-metal scream *Happy Birthday* (`cover_birthday`, 8-step MLX: **64.8 s full song in 46.8 s**, `0.72 RTF` / `1.39×` real-time, `11.2 GiB` peak)
+  - **0:07.8–0:10.3** — **BEFORE**: Dry solo piano recording → native MLX `SheetSage2 + MERT2` transcription to editable ABC (**15.4 s**, `0 PyTorch`)
+  - **0:10.3–0:15.8** — **AFTER**: Same transcribed `D#m` melody → full-band lo-fi flute/drums/bass cover (`audio_to_cover`, 8-step MLX: **224.4 s full song in 201.9 s**, `0.90 RTF` / `1.11×` real-time, `11.0 GiB` peak)
+- Prefer interactive 3-way A/B listening (Official vs 32-step vs 8-step)? Open the **[Live Audio Showcase →](https://vanch007.github.io/mlx-Yue/)**
+
+---
+
 ## Key Highlights
 
 - 🍎 **Native Apple Silicon Architecture**: Autoregressive (AR) planning, acoustic flow matching (NAR), and high-fidelity FP32 Oobleck VAE decoder all execute directly in MLX without PyTorch runtime dependencies.
-- ⚡ **8-Bit AR Quantization**: Supports 8-bit quantization on AR linear layers, reducing memory footprint by ~40% (4.33 GB $\to$ 2.66 GB) and boosting AR token generation from ~59 tokens/s to ~83 tokens/s on M3 Max.
+- ⚡ **8-Bit AR Quantization**: Supports 8-bit quantization on AR linear layers, reducing memory footprint by ~40% (4.33 GB → 2.66 GB) and boosting AR token generation from ~59 tokens/s to ~83 tokens/s on M3 Max.
 - 🎼 **All Five Generation Modes Supported**:
   1. **Full + Generated Score**: Fully automated song writing, score planning, and 48kHz audio generation from text prompt & lyrics.
   2. **Full + Supplied ABC Score**: Compose songs conditioned on user-supplied ABC notation.
@@ -31,11 +43,11 @@ Featuring 15 complete songs evaluated across 6 languages and 5 generation modes.
   4. **Melody + Supplied ABC Score**: Condition acoustic synthesis on an exact melody line.
   5. **Off (Direct Generation)**: Generate music from style and lyrics without a symbolic score. This mode can include vocals; it is not an instrumental-only switch.
 - 🎙️ **Full Audio Transcription & Cover Chain**:
-  - Native SheetSage2 + MERT2 music transcription in MLX (Audio $\to$ ABC notation / MIDI / LAB).
+  - Native SheetSage2 + MERT2 music transcription in MLX (Audio → ABC notation / MIDI / LAB).
   - Multi-window stitching supporting arbitrarily long source tracks.
-  - End-to-end **Cover** pipeline: Transcribe source audio $\to$ extract melody/structure $\to$ re-synthesize with new styles.
+  - End-to-end **Cover** pipeline: Transcribe source audio → extract melody/structure → re-synthesize with new styles.
 - 🎛️ **RealAudio Tokenizer v4 & NAR LoRA Reconstruction**:
-  - Native MLX MERT2 Layer-20 feature extraction + 8-layer Transformer Tokenizer Head (24kHz audio $\to$ 25Hz semantic codes).
+  - Native MLX MERT2 Layer-20 feature extraction + 8-layer Transformer Tokenizer Head (24kHz audio → 25Hz semantic codes).
   - Memory-safe NAR LoRA injection & exact reversible restoration for real-audio re-synthesis without modifying base model weights.
   - End-to-end command-line toolkit: `mlx-yue realaudio {tokenize, reconstruct, compare, convert}`.
 - 🚀 **Metal Performance Shaders (MPS / Steel) Optimization**:
@@ -218,25 +230,76 @@ mlx-yue generate examples/full-song.json \
   --offline
 ```
 
-#### C. Generate a Full Song
+#### C. Generate a Full Song (32-Step Standard vs 8-Step Ultra-Fast)
 ```bash
+# Standard 32-step reference quality
 mlx-yue generate examples/full-song.json \
   --model models/converted \
   --vae "$LYRA_VAE" \
-  --precision 8bit \
+  --steps 32 \
+  --precision bf16 \
   --offline \
   --require-ac \
-  --output outputs/full-song
+  --output outputs/full-song-32
+
+# Ultra-fast 8-step mode (<1.0 RTF, faster-than-realtime generation)
+mlx-yue generate examples/full-song.json \
+  --model models/converted \
+  --vae "$LYRA_VAE" \
+  --steps 8 \
+  --precision 8bit \
+  --compiled-decode \
+  --offline \
+  --require-ac \
+  --output outputs/full-song-8
+
+# Optional Euler ODE solver for ultra-fast drafts (1 velocity eval/step)
+mlx-yue generate examples/full-song.json \
+  --model models/converted \
+  --vae "$LYRA_VAE" \
+  --steps 8 \
+  --solver euler \
+  --precision 8bit \
+  --offline \
+  --output outputs/full-song-euler
 ```
 
-Listen to the generated 48kHz lossless FLAC:
+#### D. Generate Pure Instrumental Music (No Vocals)
 ```bash
-open outputs/full-song/audio.flac
+mlx-yue generate examples/full-song.json \
+  --instrumental \
+  --output outputs/instrumental-song
+```
+
+#### E. Music Transcription & Native Cover
+```bash
+mlx-yue transcribe input_song.wav \
+  --output outputs/transcription \
+  --task melody-full
+
+mlx-yue cover --audio input_song.wav \
+  --lyrics "[verse]\nNew lyrics line 1\n[chorus]\nNew chorus line" \
+  --style "r&b, soulful female vocal, warm rhodes piano, 120 BPM" \
+  --steps 8 \
+  --output outputs/cover
+```
+
+Listen to any generated 48kHz lossless FLAC:
+```bash
+open outputs/full-song-8/audio.flac
 ```
 
 ---
 
-### 4. RealAudio Tokenizer v4 (Audio $\to$ Semantic Codes & Re-synthesis)
+### 4. Apple Silicon Optimization Guide (Speed, Memory & Quality)
+
+- **Speed (<1.0 RTF)**: `--steps 8` solves the acoustic flow-matching ODE in 8 midpoint steps (**~0.66–0.96 RTF** on M3 Max); add `--precision 8bit` (~83 tok/s AR) and `--compiled-decode` (opt-in static-shape `mx.compile` AR decode, near-identical: same ops, 1,200/1,200 semantic tokens matched on real weights). For rapid drafts, `--solver euler` halves velocity evaluations per step (incompatible with `--approximate-acoustics`).
+- **Memory (16 GB / 24 GB Macs)**: 8-bit AR reduces weights from **4.33 GB to 2.66 GB** (`-38.6%`). Combine with `--vae-core-frames 256` (or `512`) and `--memory-budget-gib 16` to prevent swap thrashing.
+- **Quality & Covers**: Use `--steps 32 --precision bf16` for final masters. Use `--task melody-full` in `cover` to automatically strip conflicting chord symbols so the model can freely re-harmonize to the new style.
+
+---
+
+### 5. RealAudio Tokenizer v4 (Audio → Semantic Codes & Re-synthesis)
 
 Encode any real audio recording into YuE2 25Hz semantic tokens, or reconstruct it with the paired NAR LoRA:
 
@@ -249,20 +312,6 @@ mlx-yue realaudio reconstruct path/to/song.mp3 --output outputs/realaudio_rec --
 
 # Run 3-way listening comparison (Stock vs Adapted 32-step vs Adapted 8-step)
 mlx-yue realaudio compare path/to/song.mp3 --output outputs/realaudio_cmp
-```
-
-#### D. Music Transcription (Audio to Sheet / MIDI)
-```bash
-mlx-yue transcribe input_song.wav \
-  --output outputs/transcription \
-  --task melody-full
-```
-
-#### D. End-to-End Cover (Style Transfer / Re-arrangement)
-```bash
-mlx-yue cover examples/full-song.json --audio input_song.wav \
-  --style "r&b, soulful female vocal, warm rhodes piano" \
-  --output outputs/cover
 ```
 
 ### E. Faster semantic decode (opt-in)

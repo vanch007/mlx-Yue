@@ -4,12 +4,12 @@
 模型：https://huggingface.co/vanch007/mlx-Yue2-3B
 试听：https://vanch007.github.io/mlx-Yue/
 
-当前 canonical 技能目录位于项目 `skills/yue2-music`。本机项目为
-`/Users/vanch/yue2-mlx`；`.codex/skills/yue2-music` 通过符号链接发现同一技能。
+当前 canonical 技能目录位于项目 `skills/yue2-music`。本机项目路径例如
+`/path/to/mlx-Yue`；`.codex/skills/yue2-music` 通过符号链接发现同一技能。
 移到其他机器时设 `YUE2_PROJECT` 或传 `--project`，不要复制硬编码个人路径到请求。
 
 ```bash
-cd /Users/vanch/yue2-mlx
+cd /path/to/mlx-Yue
 PY="$PWD/.runtime/bin/python"
 SKILL="$PWD/skills/yue2-music"
 "$PY" -m lyra.cli --help

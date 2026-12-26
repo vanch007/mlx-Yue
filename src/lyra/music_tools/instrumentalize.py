@@ -95,8 +95,10 @@ def _bars(score, keep_chords):
     return rendered
 
 
-def convert_score(text: str, *, keep_chords: bool = True) -> tuple[str, dict]:
+def convert_score(text: str, *, overlap: str = "vocal", keep_chords: bool = True) -> tuple[str, dict]:
     """Move the vocal lead to Ins, giving it priority only during overlaps."""
+    if overlap != "vocal":
+        raise ValueError("Only overlap='vocal' is supported")
     score = parse_abc(text)
     bars = _bars(score, keep_chords)
     offsets = dict.fromkeys(bars, 0)
@@ -118,9 +120,17 @@ def convert_score(text: str, *, keep_chords: bool = True) -> tuple[str, dict]:
     after = parse_abc(converted)
     report = {
         "vocal_notes_transferred": len(score.voices["Vocal"].notes),
+        "vocal_notes_after": len(after.voices["Vocal"].notes),
         "instrumental_notes_before": len(score.voices["Ins"].notes),
         "instrumental_notes_after": len(after.voices["Ins"].notes),
         "chords_preserved": keep_chords,
+        "vocal_pitch_onset_duration_preserved": all(
+            note in after.voices["Ins"].notes for note in score.voices["Vocal"].notes
+        ),
+        "meter_and_tempo_preserved": (
+            score.bpm == after.bpm
+            and score.voices["Vocal"].bars == after.voices["Vocal"].bars
+        ),
     }
     return converted, report
 

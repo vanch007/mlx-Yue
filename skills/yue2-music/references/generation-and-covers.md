@@ -33,8 +33,9 @@ abc 或相对请求文件的 abc_path、cfg_scale（0–20）、filename-safe id
 | max_tokens | 4096 | 9000 |
 
 `top_k` 必须 ≥1；temperature=0 为 greedy。generation_config 示例：
-`{"ode_steps":32}`；method 固定 midpoint（32 步为 64 次 velocity evaluation），
-context 固定 24576。采样 override 只改显式字段。没有 flow guidance/shift 参数。
+`{"ode_steps":32}`；默认 method 为 midpoint（32 步为 64 次 velocity evaluation，8 步为 16 次），
+context 固定 24576。全新支持 `--solver {midpoint,euler,heun}` 求解器切换（其中 euler 每步仅 1 次
+velocity evaluation，8 步仅 8 次评估，实现 2x 极速草稿渲染）。采样 override 只改显式字段。没有 flow guidance/shift 参数。
 
 五模式：full 无 ABC、full supplied、melody 无 ABC、melody supplied、off 无 ABC。
 melody supplied 先去和弦；off 禁止 ABC。默认 full，但 cover 自动按 task 选 mode。

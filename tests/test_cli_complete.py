@@ -116,3 +116,65 @@ def test_batch_resumes_normal_id_without_regenerating(tmp_path, monkeypatch):
     assert main(["batch", "--input", str(path), "--output", str(output), "--resume"]) == 0
     manifest = json.loads((output / "batch.json").read_text())
     assert manifest["results"][0]["resumed"] is True
+
+
+def test_cli_request_accepts_steps_override(tmp_path):
+    args = parser().parse_args(["generate", "--output", str(tmp_path), "--steps", "8"])
+    request = _request(args)
+    assert request["generation_config"]["ode_steps"] == 8
+
+
+def test_cover_command_strips_chords_in_melody_mode(tmp_path, monkeypatch):
+    import numpy as np
+    from lyra.commands import cover
+    audio = tmp_path / "dummy.wav"
+    audio.write_bytes(b"dummy audio")
+    out = tmp_path / "cover_run"
+
+    score_with_chords = (
+        "X:1\nT:\nM:4/4\nL:1/32\nQ:1/4=88\n"
+        'V: Vocal clef=treble name="Vocal Melody" snm="Vocal"\n'
+        'V: Ins clef=treble name="Ins Melody" snm="Inst."\n'
+        'K:C\n% verse\nV: Vocal\n"C"C8D8"G"E8F8|\nV: Ins\nG8A8B8c8|\n'
+    )
+
+    def fake_transcribe(audio_path, output_dir, **kwargs):
+        output_dir.mkdir(parents=True, exist_ok=True)
+        (output_dir / "score.abc").write_text(score_with_chords, encoding="utf-8")
+        return {"status": "complete", "truncated": False, "source_audio_sha256": "dummy_sha"}
+
+    monkeypatch.setattr("lyra.transcription.pipeline.transcribe", fake_transcribe)
+
+    captured = {}
+
+    class MockPipeline:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def __call__(self, **kwargs):
+            captured.update(kwargs)
+            return SimpleNamespace(audio=np.zeros((48000, 2)), sample_rate=48000,
+                                   truncated={}, timing={}, save_artifacts=lambda p: None)
+
+    monkeypatch.setattr("lyra.cli._pipeline", lambda args, gen=None: MockPipeline())
+    monkeypatch.setattr("lyra.cli._save", lambda res, out: None)
+
+    args = parser().parse_args([
+        "cover", "--audio", str(audio), "--output", str(out),
+        "--task", "melody-full", "--steps", "8"
+    ])
+    ret = cover(args)
+    assert ret == 0
+    assert '"C"' not in captured["abc"]
+    assert '"G"' not in captured["abc"]
+    assert "C8D8E8F8" in captured["abc"]
+    assert captured["cot"] == "melody"
+
+
+def test_cli_request_accepts_solver_override(tmp_path):
+    args = parser().parse_args(["generate", "--output", str(tmp_path), "--solver", "euler"])
+    request = _request(args)
+    assert request["solver"] == "euler"

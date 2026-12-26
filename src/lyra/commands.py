@@ -151,9 +151,11 @@ def cover(args):
     if request.get("cot", mode) != mode:
         raise ValueError("Cover mode must match the transcription task")
     request["cot"] = mode
+    request.setdefault("style", "Pop music, expressive vocals, high quality.")
+    request.setdefault("lyrics", "[verse]\n[chorus]")
     generation = GenerationConfig.from_dict(request.pop("generation_config", {}))
     # Validate text, seed and mode before spending time on transcription.
-    SongRequest(**{k: v for k, v in request.items() if k not in {"abc_sampling", "semantic_sampling", "instrumental"}})
+    SongRequest(**{k: v for k, v in request.items() if k not in {"abc_sampling", "semantic_sampling", "instrumental", "solver"}})
     if args.output.exists() and any(args.output.iterdir()):
         raise FileExistsError("Cover requires a fresh output directory")
     with _resource_monitor(args):
@@ -185,6 +187,9 @@ def cover(args):
                 request["lyrics"] = lyric_tags(converted_abc)
             request["instrumental"] = True
         else:
+            if mode == "melody":
+                from .music_tools.abc_tools import strip_chords
+                raw_abc = strip_chords(raw_abc)
             request["abc"] = raw_abc
         write_json(args.output / "request.json", request)
         with _pipeline(args, generation) as pipe:

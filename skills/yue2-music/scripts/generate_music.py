@@ -12,7 +12,12 @@ import subprocess
 import sys
 import time
 
-PROFILES = {"fast": (8, "bf16"), "standard": (32, "bf16"), "reference": (32, "bf16")}
+PROFILES = {
+    "ultra_fast": (8, "bf16", "euler"),
+    "fast": (8, "bf16", "midpoint"),
+    "standard": (32, "bf16", "midpoint"),
+    "reference": (32, "bf16", "midpoint"),
+}
 
 
 def read(path):
@@ -37,7 +42,7 @@ def native_modules(root):
     sys.path[:0] = [str(root / "src"), str(root / "vendor/yue/src")]
 
 
-def configure(data, request_path, profile="standard", preview_seconds=None, action="generate", task="melody-full"):
+def configure(data, request_path, profile="standard", preview_seconds=None, action="generate", task="melody-full", solver=None):
     from yue2.protocol import GenerationConfig, SongRequest, resolve_sampling
 
     if not isinstance(data, dict):
@@ -60,6 +65,10 @@ def configure(data, request_path, profile="standard", preview_seconds=None, acti
         raise ValueError("off has no symbolic score to plan; use generate")
     config = data.setdefault("generation_config", {})
     config.setdefault("ode_steps", PROFILES[profile][0])  # Explicit user settings win.
+    if solver is not None:
+        data["solver"] = solver
+    elif "solver" not in data and PROFILES[profile][2] != "midpoint":
+        data["solver"] = PROFILES[profile][2]
     if preview_seconds is not None:
         if not math.isfinite(preview_seconds) or preview_seconds <= 0:
             raise ValueError("preview_seconds must be finite and positive")
@@ -72,14 +81,14 @@ def configure(data, request_path, profile="standard", preview_seconds=None, acti
     resolve_sampling(data.get("semantic_sampling"), gc.semantic)
     if "instrumental" in data and type(data["instrumental"]) is not bool:
         raise ValueError("instrumental must be a JSON boolean")
-    fields = {k: v for k, v in data.items() if k not in {"generation_config", "abc_sampling", "semantic_sampling", "instrumental"}}
+    fields = {k: v for k, v in data.items() if k not in {"generation_config", "abc_sampling", "semantic_sampling", "instrumental", "solver"}}
     req = SongRequest(**fields)  # Reject unsupported ACE-Step fields and invalid counts.
     if req.abc:
         from lyra.music_tools.abc_tools import parse_abc
         score = parse_abc(req.abc)
         if req.cot == "melody" and any(v.chords for v in score.voices.values()):
             raise ValueError("melody ABC contains chords; run mlx-yue abc strip-chords first")
-    cli_fields = ("generation_config", "abc_sampling", "semantic_sampling", "instrumental")
+    cli_fields = ("generation_config", "abc_sampling", "semantic_sampling", "instrumental", "solver")
     return {**req.to_dict(), **{k: data[k] for k in cli_fields if k in data}}
 
 
@@ -134,6 +143,7 @@ def main(argv=None):
     p.add_argument("--output", required=True, type=Path, help="New absolute run directory")
     p.add_argument("--project")
     p.add_argument("--profile", choices=PROFILES, default="standard")
+    p.add_argument("--solver", choices=("midpoint", "euler", "heun"), help="ODE solver override")
     p.add_argument("--action", choices=("generate", "plan", "cover"), default="generate")
     p.add_argument("--audio", type=Path)
     p.add_argument("--task", choices=("full", "melody-full", "melody-vocal"), default="melody-full")
@@ -156,9 +166,10 @@ def main(argv=None):
         raise ValueError("Cover requires an existing --audio file")
     if args.action != "cover" and args.audio is not None:
         raise ValueError("--audio is only supported with --action cover")
-    data = configure(read(args.request), args.request, args.profile, args.preview_seconds, args.action, args.task)
+    chosen_solver = args.solver or PROFILES[args.profile][2]
+    data = configure(read(args.request), args.request, args.profile, args.preview_seconds, args.action, args.task, solver=chosen_solver)
     precision = args.precision or PROFILES[args.profile][1]
-    decision = {"profile": args.profile, "precision": precision, "effective_request": data,
+    decision = {"profile": args.profile, "precision": precision, "solver": chosen_solver, "effective_request": data,
                 "preview_cap_seconds": args.preview_seconds, "require_ac": not args.allow_battery}
     if not args.execute:
         print(json.dumps(decision, ensure_ascii=False, indent=2))
@@ -173,6 +184,8 @@ def main(argv=None):
     cmd = [sys.executable, "-m", "lyra.cli", args.action, str(args.output / "effective-request.json"),
            "--output", str(destination), "--model", str(model), "--vae", str(vae), "--precision", precision,
            "--offline", "--memory-budget-gib", str(args.memory_budget_gib), "--vae-core-frames", str(args.vae_core_frames)]
+    if chosen_solver:
+        cmd.extend(["--solver", chosen_solver])
     if not args.allow_battery:
         cmd.append("--require-ac")
     if args.action == "cover":

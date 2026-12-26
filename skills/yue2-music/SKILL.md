@@ -1,6 +1,6 @@
 ---
 name: yue2-music
-description: Use YuE2 / mlx-Yue on Apple Silicon to generate music, optimize generation settings, transcribe audio to ABC/MIDI, tokenize real audio (RealAudio v4), reconstruct audio via NAR LoRA, cover songs, edit scores or lyrics, render saved plans, replay audio, batch variants, and compare 8/32-step audio and RTF. 用 YuE2 本机作曲、翻唱、改谱、换词、转谱、真实音频语义token化与重建、调参和试听对比。Do not route explicit ACE-Step/Suno jobs, waveform inpainting, voice cloning, or guaranteed exact melody replacement here.
+description: Use YuE2 / mlx-Yue on Apple Silicon to generate music, optimize generation settings, transcribe audio to ABC/MIDI, tokenize real audio (RealAudio v4), reconstruct audio via NAR LoRA, cover songs, edit scores or lyrics, render saved plans, replay audio, batch variants, and compare 8/32-step audio and RTF. 用 YuE2 本机作曲、翻唱、改谱、换词、转谱、真实音频语义token化与重建、调参和试听对比。Do not route explicit ACE-Step/Suno jobs, waveform inpainting, standalone voice cloning, or guaranteed exact vocal performance reproduction here.
 ---
 
 # YuE2-music
@@ -29,7 +29,9 @@ Custom style/artist LoRAs: attach any community safetensors LoRA file during gen
 AI-Toolkit, merged QKV/GateUp projections, and NAR/AR joint weights.
 4. Use [generation and covers](references/generation-and-covers.md) and
    `scripts/generate_music.py`. Default **standard = AR bf16 + 32 midpoint steps**;
-   quick audition **fast = AR bf16 + 8 steps**; BF16 baseline **reference**.
+   quick audition **fast = AR bf16 + 8 midpoint steps**; real-time draft
+   **ultra_fast = AR bf16 + 8 euler steps (<0.5 RTF)**; BF16 baseline **reference**.
+   Optional `--solver {midpoint,euler,heun}` overrides ODE integration algorithms.
    User settings override presets. Keep 9,000 semantic tokens for full songs.
 5. For edits, read [editing workflows](references/editing-workflows.md) and
    [ABC rules](references/abc-editing.md). Copy the score, check invariants, then submit
