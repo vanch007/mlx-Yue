@@ -20,14 +20,15 @@ Featuring 15 complete songs evaluated across 6 languages and 5 generation modes.
 
 ---
 
-## 15-Second Audio Demo (Hear It First)
+## 25-Second Audio Demo (Hear It First)
 
-[![mlx-Yue 15.8s Apple Silicon Demo — Editable ABC Score to 160 BPM Heavy Metal (0.72 RTF) & Raw Piano to Native MLX Lo-Fi Cover (0.90 RTF)](docs/assets/mlx_yue_demo_poster.jpg)](docs/assets/mlx_yue_demo_15s.mp4)
+[![mlx-Yue 25.6s Mozart K.331 4-Act Genre-Flip Demo — Classical Piano to Heavy Metal (0.39 RTF), Drift Phonk (0.50 RTF), and 1950s Motown Soul (0.39 RTF)](docs/assets/mlx_yue_demo_poster.jpg)](docs/assets/mlx_yue_mozart_demo_25s.mp4)
 
-- **Click the poster above** to play the 15.8s 1280×720 H.264/AAC demo (`docs/assets/mlx_yue_demo_15s.mp4`, real M3 Max 128 GB output, loudness-matched `-14 LUFS`, 48 kHz stereo, `0 PyTorch`):
-  - **0:00–0:07.8** — Symbolic ABC score → 160 BPM heavy-metal scream *Happy Birthday* (`cover_birthday`, 8-step MLX: **64.8 s full song in 46.8 s**, `0.72 RTF` / `1.39×` real-time, `11.2 GiB` peak)
-  - **0:07.8–0:10.3** — **BEFORE**: Dry solo piano recording → native MLX `SheetSage2 + MERT2` transcription to editable ABC (**15.4 s**, `0 PyTorch`)
-  - **0:10.3–0:15.8** — **AFTER**: Same transcribed `D#m` melody → full-band lo-fi flute/drums/bass cover (`audio_to_cover`, 8-step MLX: **224.4 s full song in 201.9 s**, `0.90 RTF` / `1.11×` real-time, `11.0 GiB` peak)
+- **Click the poster above** to play the 25.6s 1280×720 H.264/AAC demo (`docs/assets/mlx_yue_mozart_demo_25s.mp4`, **100% Public Domain** Mozart *Rondo Alla Turca* K. 331, live M3 Max 128 GB output with `--precision 8bit --steps 8 --compiled-decode --instrumental`, loudness-matched `-14 LUFS`, 48 kHz stereo, `0 PyTorch`):
+  - **0:00.0–0:03.8** — **BEFORE**: Dry solo piano source melody (`149` notes + `29` chords, `K:Am`, locked across all three flips)
+  - **0:03.8–0:11.2** — **FLIP 1 (155 BPM Symphonic Heavy Metal)**: **25.4 s track in 9.96 s** (`0.39 RTF` / `2.55×` real-time, `122.2 tok/s`, `8.95 GiB` footprint)
+  - **0:11.2–0:17.6** — **FLIP 2 (145 BPM Drift Phonk Drop)**: **27.1 s track in 13.66 s** (`0.50 RTF` / `1.98×` real-time, `85.3 tok/s`, `9.38 GiB` footprint, cuts right into the 808 drop)
+  - **0:17.6–0:25.6** — **FLIP 3 (1950s Motown Brass Soul)**: **31.7 s track in 12.43 s** (`0.39 RTF` / `2.55×` real-time, `123.0 tok/s`, `9.04 GiB` footprint)
 - Prefer interactive 3-way A/B listening (Official vs 32-step vs 8-step)? Open the **[Live Audio Showcase →](https://vanch007.github.io/mlx-Yue/)**
 
 ---
