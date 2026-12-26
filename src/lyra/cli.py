@@ -126,8 +126,6 @@ def parser():
         ("transcribe", "Transcribe source audio with SheetSage2"),
         ("realaudio", "Real-audio tokenization, LoRA reconstruction and step comparisons"),
     ]
-    if (Path(__file__).resolve().parent / "music_tools" / "cross_cover.py").is_file():
-        subcommands.append(("cross-cover", "Aligned cross-language singing with the original accompaniment"))
     for name, help_text in subcommands:
         commands.add_parser(name, help=help_text, add_help=False).add_argument("arguments", nargs=argparse.REMAINDER)
     prep = commands.add_parser("prepare", help="Fetch pinned checkpoints and convert the generator")
@@ -203,8 +201,6 @@ def parser():
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     helpers = {"music": "run_yue2", "abc": "abc_tools", "listen": "listen", "transcribe": "transcribe", "realaudio": "realaudio"}
-    if (Path(__file__).resolve().parent / "music_tools" / "cross_cover.py").is_file():
-        helpers["cross-cover"] = "cross_cover"
     if argv and argv[0] in helpers:
         import importlib
         module = importlib.import_module(".music_tools." + helpers[argv[0]], __package__)

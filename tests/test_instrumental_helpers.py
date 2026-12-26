@@ -50,7 +50,7 @@ class InstrumentalHelpers(unittest.TestCase):
             root = Path(directory)
             source = root / "score.abc"
             source.write_text(ABC, encoding="utf-8")
-            for script in ("instrumental.py", "instrumentalize.py"):
+            for script in ("instrumental.py", "instrumentalize.py", "compile_score.py"):
                 subprocess.run([sys.executable, str(SCRIPTS / script), "--help"], check=True, capture_output=True)
             output = root / "instrumental.abc"
             subprocess.run([sys.executable, str(SCRIPTS / "instrumentalize.py"), str(source),
